@@ -29,7 +29,7 @@ private struct ConversationAttachmentImage: View {
     /// The message's pictures, this one among them, for the viewer's arrows.
     let gallery: [Attachment]
     @Environment(\.workspaceApplicationModel) private var model
-    @Environment(\.openDocumentPreview) private var openPreview
+    private var capturePreview = DocumentPreviewAction()
     @Environment(\.openImageViewer) private var openImageViewer
     @State private var file: URL?
     @State private var image: NSImage?
@@ -100,7 +100,7 @@ private struct ConversationAttachmentImage: View {
         let items = gallery.map(ImageViewerItem.init(attachment:))
         if let openImageViewer, let request = ImageViewerRequest(items: items, selected: ImageViewerItem(attachment: attachment).id) {
             openImageViewer(request)
-        } else if let openPreview {
+        } else if let openPreview = capturePreview() {
             openPreview(file, nil)
         } else {
             NSWorkspace.shared.open(file)

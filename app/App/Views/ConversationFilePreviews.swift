@@ -51,15 +51,16 @@ struct ConversationFileRow {
 
 /// A link in a reply's text asking its file's chip to do what clicking the
 /// chip does. Each click is a new request.
-struct ConversationFileOpenRequest: Equatable {
+struct ConversationFileOpenRequest {
     let path: String
+    let preview: DocumentPreview?
     let id = UUID()
 }
 
 struct ConversationFileAttachment: View {
     /// A chip never takes more than this; its name truncates in the middle.
     private static let maximumNameWidth: CGFloat = 240
-    @Environment(\.openDocumentPreview) private var openPreview
+    private var capturePreview = DocumentPreviewAction()
     @Environment(\.wovenTheme) private var theme
     let file: ReplyFile
     let identity: String
@@ -72,7 +73,7 @@ struct ConversationFileAttachment: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ConversationMetrics.tight) {
             HStack(spacing: ConversationMetrics.hair) {
-                Button { preview() } label: {
+                Button { preview(capturePreview()) } label: {
                     Label(url?.lastPathComponent ?? file.title,
                           systemImage: file.isImage ? "photo" : "doc.richtext")
                         .font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
@@ -114,10 +115,10 @@ struct ConversationFileAttachment: View {
             .disabled(loading)
             if let error { Text(error).font(.caption).foregroundStyle(WovenPalette.mutedForeground) }
         }
-        .onChange(of: openRequest) { _, request in if request != nil { preview() } }
+        .onChange(of: openRequest?.id) { if let openRequest { preview(openRequest.preview) } }
     }
 
-    private func preview() {
+    private func preview(_ openPreview: DocumentPreview?) {
         perform { openPreview?($0, "library:" + identity) }
     }
 

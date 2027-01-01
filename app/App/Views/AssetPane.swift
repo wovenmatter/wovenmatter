@@ -57,6 +57,9 @@ struct AssetPane: View {
                 if model.machines.machines.contains(where: { model.settings.values[BackgroundAccess.key(machine: $0.id)]?.bool == true }) {
                     control("Live browsers", symbol: "rectangle.on.rectangle") { showingLive = true }
                 }
+                if !assets.outsideTabs.tabs.isEmpty {
+                    control("Outside agents’ browser", symbol: "globe") { assets.showsOutsideBrowser = true }
+                }
                 control("New browser tab", symbol: "plus") { assets.openBrowser() }
                 if !compact {
                     control(noteOnLeft ? "Move tabs right" : "Move tabs left",
@@ -129,5 +132,46 @@ struct AssetPane: View {
                        height: WovenMetrics.assetToolbarControlHeight)
         }
         .buttonStyle(WovenIconButtonStyle()).help(title).accessibilityLabel(title)
+    }
+}
+
+/// Outside MCP clients have no chat. Their pages are available to inspect
+/// without adding a page to a chat or including it in a message.
+struct OutsideBrowserPane: View {
+    let assets: WorkspaceAssetSession
+    let model: ApplicationModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let strip = assets.outsideTabs
+        VStack {
+            HStack {
+                Text("Outside agents’ browser").font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }
+            }
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(strip.browserIDs, id: \.self) { id in
+                        Button(assets.title(for: .browser(id), notes: [])) {
+                            assets.focusAutomationBrowser(id, for: .outside)
+                        }.lineLimit(1).frame(maxWidth: 180)
+                        Button { assets.close(.browser(id)) } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("Close tab")
+                    }
+                }
+            }
+            if case .browser(let id) = strip.selected ?? strip.tabs.first {
+                if let page = assets.pages[id] {
+                    BrowserPane(page: page, revision: assets.pageRevision, machines: model.machines.machines,
+                                move: { assets.move(id, to: $0) }, clearSignIns: { assets.clearSignIns() },
+                                signInSync: assets.signInSync).id(ObjectIdentifier(page))
+                } else {
+                    Color.clear.task(id: id) { assets.showing(id) }
+                }
+            } else {
+                ContentUnavailableView("No open tabs", systemImage: "globe")
+            }
+        }.padding().frame(width: 780, height: 540)
     }
 }

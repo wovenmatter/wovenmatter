@@ -45,10 +45,12 @@ actor BrowserStore {
       "url": .text(url), "title": .text(String(tab.title.prefix(1000))), "machine_id": .text(tab.machineID),
       "shown_on": .text(machineID),
     ]
-    if current == nil {
-      values["session_id"] = tab.sessionID.map(SQLValue.text) ?? .null
-      values["opened_at"] = .integer(tab.openedAt)
+    // A person can bring an older, unassigned tab into a chat. A later
+    // navigation (including from an older Mac) never changes its chat.
+    if current.flatMap(Self.tab)?.sessionID == nil, let owner = tab.sessionID {
+      values["session_id"] = .text(owner)
     }
+    if current == nil { values["opened_at"] = .integer(tab.openedAt) }
     do {
       try await library.put("browser_tabs", id: tab.id, values)
     } catch let error as LibraryError where error.kind == .notFound {

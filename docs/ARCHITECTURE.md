@@ -1419,7 +1419,10 @@ in a hidden web view and returns a screenshot without saving it.
 
   The call is forwarded there like any tool for another machine and carried
   out by that Mac's UI. Native identifiers are shared across Macs. An agent
-  lists tabs again when a window changes or a tab disappears.
+  lists tabs again when a window changes or a tab disappears. The UI routes
+  native browser actions by the calling chat, not the chat on screen. A chat
+  can list and drive only its own native tabs. Pages stay alive across chat
+  switches and share the same sign-ins as before.
 
   A tab a session opens with `browser` belongs to the session's machine, so
   its localhost is that machine's own: see the in-app browser's loopback,

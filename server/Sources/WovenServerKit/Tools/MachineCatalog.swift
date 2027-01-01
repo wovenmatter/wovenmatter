@@ -379,7 +379,7 @@ private let uiTools: [WovenTool] = [
     description: """
       Use the Woven browser for the person's tabs and websites. Start with tabs or open (url).
       A person's turn uses their Mac window when available. A native tab opened on localhost reaches the session’s own machine. \
-      Native tab IDs are shared across Macs. If a note reports a different window or a tab is gone, list tabs again. \
+      Native tabs belong to this chat and keep their IDs across Macs. If a note reports a different window or a tab is gone, list tabs again. \
       For independent work on an authorized host, open-background (url) and background-tabs use a separate \
       live browser on this session or channel's machine. It can use shared sign-ins while sync is on. \
       Without an open window or for unattended work, tabs and open use that browser when allowed. \
@@ -504,7 +504,7 @@ private let uiTools: [WovenTool] = [
 /// machine's own.
 private func browserHere(_ call: ToolRequest) async throws -> ToolResult {
   automationResult(
-    try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.sessionID,
+    try await call.machine.ui.carryOut("browser", arguments: call.arguments.value, sessionID: call.caller.assetOwner,
                                  machineID: call.caller.machineID,
                                  absent: "Woven Matter closed on this Mac before the browser action could run. Try again."),
     action: call.arguments.optionalString("action") ?? "")

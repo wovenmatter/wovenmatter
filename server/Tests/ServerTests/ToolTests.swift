@@ -126,6 +126,25 @@ private func twoLinkedMachines() async throws -> (a: TestServer, b: TestServer) 
   return (a, b)
 }
 
+/// A tool result may reach the Mac long after the person switched chats.
+@Test(.timeLimit(.minutes(1)))
+func createdNotesAndAppsKeepTheirCallingChat() async throws {
+  let (a, b) = try await twoLinkedMachines()
+  defer { a.server.stopLater(); b.server.stopLater() }
+  let client = try await a.connect(), other = try await b.connect()
+  try await untilLinked(client, to: b.server.machineID)
+  for kind in ["note", "app"] {
+    let chat = try await client.call(CreateSession(runtime: StandInRuntime.kind, title: kind))
+    let call = try await callTool(client, from: chat.id, "create_artifact", #"{"kind":"\#(kind)","title":"\#(kind)"}"#)
+    #expect(!call.failed, "\(call.output ?? "")")
+    try await until {
+      try await other.call(ListArtifacts()).contains { $0.title == kind && $0.creatorChat == chat.id }
+    }
+  }
+  let manual = try await client.call(CreateArtifact(kind: .note, projectID: nil))
+  #expect(manual.artifact.creatorChat == nil)
+}
+
 /// A window that answers each browser call with its own name as the tab's
 /// title, and the calls it was asked, newest last.
 private final class StandInWindow: Sendable {
@@ -333,17 +352,23 @@ func browserTabsAreOneSetOnEveryMac() async throws {
   try await untilLinked(onA, to: b.server.machineID)
   let id = UUID().uuidString.lowercased()
   let opened = BrowserTab(id: id, url: "http://me:pw@localhost:5173/app#token", title: "App",
-                          machineID: b.server.machineID, sessionID: "s1", openedAt: 1)
+                          machineID: b.server.machineID, openedAt: 1)
   // Once A's library has B's row.
   try await until { (try? await onA.call(SaveBrowserTab(tab: opened))) != nil }
   try await until { try await onB.call(ListBrowserTabs()).first?.shownOn == a.server.machineID }
+  var claimed = opened
+  claimed.sessionID = "s1"
+  _ = try await onA.call(SaveBrowserTab(tab: claimed))
+  try await until { try await onB.call(ListBrowserTabs()).first?.sessionID == "s1" }
   let tab = try #require(try await onB.call(ListBrowserTabs()).first)
   #expect(tab.url == "http://localhost:5173/app" && tab.machineID == b.server.machineID && tab.sessionID == "s1")
 
   var moved = tab
+  moved.sessionID = "s2"
   moved.url = "http://localhost:5173/settings"
   _ = try await onB.call(SaveBrowserTab(tab: moved))
   try await until { try await onA.call(ListBrowserTabs()).first?.shownOn == b.server.machineID }
+  #expect(try await onA.call(ListBrowserTabs()).first?.sessionID == "s1")
   #expect(try await onA.call(ListBrowserTabs()).map(\.url) == ["http://localhost:5173/settings"])
 
   _ = try await onA.call(CloseBrowserTab(id: id))

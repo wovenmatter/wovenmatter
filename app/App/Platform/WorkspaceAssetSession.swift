@@ -7,14 +7,90 @@ import WovenProtocol
 /// temporary utility screens cannot destroy browser sessions.
 @MainActor @Observable
 final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelegate {
-    var tabs = WorkspaceAssetTabs()
+    typealias Owner = ChatAssetStrips.Owner
+    private var strips = ChatAssetStrips()
+    // A draft becoming a chat doesn't replace its editor or reset its focus.
+    private(set) var paneIdentity = UUID()
+    var owner: Owner {
+        get { strips.current }
+        set {
+            guard strips.current != newValue else { return }
+            strips.current = newValue
+            paneIdentity = UUID()
+        }
+    }
+    var tabs: WorkspaceAssetTabs {
+        get { strips[owner] }
+        set { strips[owner] = newValue }
+    }
+
+    /// A note creation or file fetch started before the first send can finish
+    /// after that send. Its pending tab follows the draft into its chat.
+    final class AssetTarget {
+        fileprivate(set) var owner: Owner
+        init(_ owner: Owner) { self.owner = owner }
+    }
+    @ObservationIgnored private var draftTarget = AssetTarget(.draft)
+    var assetTarget: AssetTarget { assetTarget(for: owner) }
+    func assetTarget(for owner: Owner) -> AssetTarget { owner == .draft ? draftTarget : AssetTarget(owner) }
+
+    func startChat(_ id: String, isActive: Bool) {
+        if isActive, owner == .draft { strips.current = .chat(id) }
+        draftTarget.owner = .chat(id)
+        draftTarget = AssetTarget(.draft)
+        for browser in strips.startChat(id) {
+            guard var tab = syncedTabs[browser] else { continue }
+            tab.sessionID = id
+            save(tab)
+        }
+    }
+
+    /// Tabs saved before the strip belonged to a chat stay out of messages
+    /// and agent tab lists until the person chooses a chat for them.
+    var unassigned: [UUID] { strips[.unassigned].browserIDs }
+
+    var outsideTabs: WorkspaceAssetTabs { strips[.outside] }
+    var showsOutsideBrowser = false
+    @ObservationIgnored private var claiming: Set<UUID> = []
+
+    /// Only hand a page to a chat after the server has accepted its claim.
+    func bringHere(_ id: UUID) async {
+        let target = owner
+        guard let session = target.sessionID, unassigned.contains(id), var tab = syncedTabs[id],
+              let server, claiming.insert(id).inserted else { return }
+        defer { claiming.remove(id) }
+        guard tabs.browserIDs.count < WorkspaceAssetTabs.maximumBrowsers else {
+            notice = WorkspaceAssetTabs.Capacity.browsers.localizedDescription
+            return
+        }
+        tab.sessionID = session
+        do {
+            let saved = try await server.call(SaveBrowserTab(tab: tab))
+            guard syncedTabs[id] != nil else { return }
+            restoreTab(id, saved)
+            guard saved.sessionID == session else {
+                notice = "That tab is no longer available to move here."
+                return
+            }
+            strips[target].select(.browser(id))
+            if owner == target { activate(id) }
+        } catch {
+            notice = "The tab could not be moved: \(error.localizedDescription)"
+            await reloadTabs()
+        }
+    }
+
+    func removeNote(_ id: String) { strips.removeEverywhere(.note(id)) }
+
+    func browserIDs(for owner: Owner) -> [UUID] { strips[owner].browserIDs }
+
     private(set) var documents: [String: URL] = [:]
     private(set) var pages: [UUID: WMBrowserPage] = [:]
     private(set) var pageRevision = 0
     private(set) var browserPresentationRevision = 0
     var notice: String?
-    var automationTabs: [JSONValue] {
-        tabs.browserIDs.compactMap { id in
+    func automationTabs(for owner: Owner) -> [JSONValue] {
+        browserIDs(for: owner).compactMap { id in
             let tabID = JSONValue.string(id.uuidString.lowercased())
             if let page = pages[id] {
                 return .object(["tabId": tabID, "url": .string(page.url), "title": .string(page.title), "loading": .bool(page.loading)])
@@ -24,12 +100,20 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     }
     static let darkModeKey = "wovenmatter.browser.dark-mode"
 
-    func openNote(_ id: String) {
-        do { try tabs.open(.note(id)) } catch { notice = error.localizedDescription }
+    @ObservationIgnored private var arrivals = ArtifactArrivals()
+    func receiveArtifacts(_ artifacts: [Artifact]) {
+        for tab in arrivals.newTabs(in: artifacts) {
+            openNote(tab.id, for: .chat(tab.chat), automatic: true)
+        }
+    }
+
+    func openNote(_ id: String, for target: Owner, automatic: Bool = false) {
+        do { try strips.openNote(id, for: target, automatic: automatic) }
+        catch { if target == owner { notice = error.localizedDescription } }
     }
 
     /// URLs must be prepared by the Library/attachment service, never taken from message text.
-    func openDocument(_ url: URL, identity: String? = nil) throws {
+    func openDocument(_ url: URL, identity: String? = nil, for target: Owner) throws {
         guard url.isFileURL,
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
               FileManager.default.isReadableFile(atPath: url.path) else {
@@ -37,7 +121,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         }
         let url = url.standardizedFileURL
         let id = documents.first(where: { $0.value == url })?.key ?? identity ?? url.path
-        try tabs.open(.document(id))
+        try strips[target].open(.document(id))
         documents[id] = url
     }
 
@@ -48,12 +132,12 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
 
     /// `fallback` opens the address in the default browser when Chromium
     /// cannot start this tab; not when the person closes it, nor on quit.
-    /// The tab's localhost is `machine`'s own; nil is this Mac's. `session`
-    /// is the session whose agent opened it.
+    /// The tab's localhost is `machine`'s own; nil is this Mac's.
     @discardableResult
     func openBrowser(url: String = "about:blank", load: Bool = true, fallback: URL? = nil,
-                     machine: String? = nil, session: String? = nil, inBackground: Bool = false) -> WMBrowserPage? {
-        guard tabs.browserIDs.count < WorkspaceAssetTabs.maximumBrowsers else {
+                     machine: String? = nil, for target: Owner? = nil, inBackground: Bool = false) -> WMBrowserPage? {
+        let target = target ?? owner
+        guard strips[target].browserIDs.count < WorkspaceAssetTabs.maximumBrowsers else {
             notice = WorkspaceAssetTabs.Capacity.browsers.localizedDescription
             return nil
         }
@@ -61,13 +145,13 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             guard let page = try createPage(machine: machine) else { return nil }
             let id = UUID()
             pages[id] = page
-            if inBackground { tabs.add(.browser(id)) } else { try tabs.open(.browser(id)) }
+            if inBackground { strips[target].add(.browser(id)) } else { try strips[target].open(.browser(id)) }
             newTabPages.insert(ObjectIdentifier(page))
             externalFallbacks[id] = fallback
             if load { page.loadURL(Self.reachable(url)) }
             if let owner = page.machine ?? thisMachine {
                 save(BrowserTab(id: id.uuidString.lowercased(), url: load ? Self.reachable(url) : "about:blank", title: "",
-                                machineID: owner, sessionID: session, openedAt: Int64(Date().timeIntervalSince1970 * 1000)))
+                                machineID: owner, sessionID: target.sessionID, openedAt: Int64(Date().timeIntervalSince1970 * 1000)))
             }
             return page
         } catch {
@@ -255,6 +339,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     func reloadTabs() async {
         // A tab recorded while the list is read is not closed for missing from it.
         let known = knownTabs
+        let owners = syncedTabs.mapValues { $0.sessionID }
         guard let server, let list = try? await server.call(ListBrowserTabs()) else { return }
         var listed: [UUID: BrowserTab] = [:]
         for tab in list { if let id = UUID(uuidString: tab.id), !closing.contains(id) { listed[id] = tab } }
@@ -264,22 +349,49 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         for id in gone { closedElsewhere(id) }
         knownTabs = knownTabs.subtracting(gone).union(listed.keys)
         // What this Mac has yet to record stays.
-        for (id, tab) in listed where unsaved[id] == nil { syncedTabs[id] = tab }
-        for id in listed.keys.sorted(by: { listed[$0]!.openedAt < listed[$1]!.openedAt }) { tabs.add(.browser(id)) }
+        for tab in listed.values.sorted(by: { $0.openedAt < $1.openedAt }) {
+            guard let id = UUID(uuidString: tab.id) else { continue }
+            // Ignore only a list overtaken by a local change, not every
+            // future update after a failed claim or deletion on another Mac.
+            guard (owners[id] ?? nil) == syncedTabs[id]?.sessionID else { continue }
+            if unsaved[id] != nil, tab.sessionID == syncedTabs[id]?.sessionID { continue }
+            restoreTab(id, tab)
+        }
         pageRevision &+= 1
+    }
+
+    private func restoreTab(_ id: UUID, _ tab: BrowserTab) {
+        let target = Owner(savedSession: tab.sessionID)
+        if let old = strips.owner(of: id), old != target {
+            // Never carry a live page, unsent form data or a running agent's
+            // connection into another strip. Keep the synced URL for recovery.
+            unsaved[id] = nil
+            followed[id] = nil
+            externalFallbacks[id] = nil
+            failedHere.remove(id)
+            if let page = pages.removeValue(forKey: id) {
+                newTabPages.remove(ObjectIdentifier(page))
+                closingHere.remove(ObjectIdentifier(page))
+                page.close()
+            }
+        }
+        syncedTabs[id] = tab
+        strips.restore(id, to: target)
     }
 
     private func closedElsewhere(_ id: UUID) {
         syncedTabs[id] = nil
         unsaved[id] = nil
         knownTabs.remove(id)
-        if let page = pages[id] { page.close() } else { tabs.close(.browser(id)) }
+        if let page = pages[id] { page.close() } else { strips.removeEverywhere(.browser(id)) }
     }
 
     /// Records where a tab is, a moment later; the latest address wins.
     private func save(_ tab: BrowserTab) {
         guard let id = UUID(uuidString: tab.id) else { return }
         syncedTabs[id] = tab
+        // A draft has no chat id yet. Publish its pages only once it starts.
+        if tab.sessionID == nil, strips.owner(of: id) == .draft { return }
         unsaved[id] = tab
         guard !saving else { return }
         saving = true
@@ -290,7 +402,9 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
                 guard let server else { break }
                 do {
                     let saved = try await server.call(SaveBrowserTab(tab: tab))
-                    if unsaved[id] == nil, syncedTabs[id] != nil { syncedTabs[id] = saved }
+                    if unsaved[id] == nil, syncedTabs[id] != nil, syncedTabs[id]?.sessionID == tab.sessionID {
+                        restoreTab(id, saved)
+                    }
                     knownTabs.insert(id)
                 } catch let error as ProtocolError where error.code == .notFound {
                     // Closed on another Mac meanwhile.
@@ -339,17 +453,17 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         switch tab {
         case .note: tabs.close(tab)
         case .document(let id):
-            documents.removeValue(forKey: id)
             tabs.close(tab)
+            if !strips.contains(tab) { documents.removeValue(forKey: id) }
         case .browser(let id):
             if let page = pages[id] { page.close(); return }
-            tabs.close(tab)
+            strips.removeEverywhere(tab)
             closeEverywhere(id)
         }
     }
 
     private func closeEverywhere(_ id: UUID) {
-        guard syncedTabs.removeValue(forKey: id) != nil else { return }
+        guard let tab = syncedTabs.removeValue(forKey: id), tab.sessionID != nil || knownTabs.contains(id) else { return }
         unsaved[id] = nil
         knownTabs.remove(id)
         closing.insert(id)
@@ -366,8 +480,10 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
         }
     }
 
-    func focusAutomationBrowser(_ id: UUID) {
-        select(.browser(id))
+    func focusAutomationBrowser(_ id: UUID, for target: Owner) {
+        strips[target].select(.browser(id))
+        activate(id)
+        guard target == owner else { return }
         browserPresentationRevision &+= 1
     }
 
@@ -422,7 +538,7 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
             failedHere.insert(id)
             pageRevision &+= 1
         } else {
-            tabs.close(.browser(id))
+            strips.removeEverywhere(.browser(id))
             if !quitting { closeEverywhere(id) }
         }
         guard let reason = page.failureReason else { externalFallbacks.removeValue(forKey: id); return }
@@ -436,16 +552,19 @@ final class WorkspaceAssetSession: NSObject, @preconcurrency WMBrowserPageDelega
     /// A tab a page opens keeps its machine.
     func browserPage(_ page: WMBrowserPage, createPopup url: String, inBackground: Bool) -> WMBrowserPage? {
         // A preview has no tab strip. Do not silently create a workspace tab.
-        guard pages.values.contains(where: { $0 === page }) else {
+        guard let id = pages.first(where: { $0.value === page })?.key, let target = strips.owner(of: id) else {
             notice = "Open this link in your default browser to use pop-up windows."
             return nil
         }
-        return openBrowser(url: url, load: false, machine: page.machine, inBackground: inBackground)
+        return openBrowser(url: url, load: false, machine: page.machine, for: target, inBackground: inBackground)
     }
     func browserPage(_ page: WMBrowserPage, searchForText text: String) {
         if let url = BrowserAddress.search(for: text) {
-            guard pages.values.contains(where: { $0 === page }) else { page.loadURL(url.absoluteString); return }
-            openBrowser(url: url.absoluteString, machine: page.machine)
+            guard let id = pages.first(where: { $0.value === page })?.key, let target = strips.owner(of: id) else {
+                page.loadURL(url.absoluteString)
+                return
+            }
+            openBrowser(url: url.absoluteString, machine: page.machine, for: target)
         }
     }
     func browserPage(_ page: WMBrowserPage, showMessage message: String) { notice = message }

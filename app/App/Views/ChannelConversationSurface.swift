@@ -37,6 +37,36 @@ struct ChannelIssueButtons: View {
     }
 }
 
+/// Where each channel panel opens a link, with the main chat or thread it was
+/// clicked in: a panel can show both. One action for each that calls the newest
+/// pass's, as `ChatPanelLinkActions` does.
+@MainActor final class ChannelLinkActions {
+    private struct Key: Hashable {
+        let panelID: ChatPanelID
+        let target: ChannelTarget
+    }
+    private var open: [ChatPanelID: (URL, ChannelTarget) -> OpenURLAction.Result] = [:]
+    private var actions: [Key: OpenURLAction] = [:]
+
+    func update(_ panelID: ChatPanelID, _ open: @escaping (URL, ChannelTarget) -> OpenURLAction.Result) {
+        self.open[panelID] = open
+    }
+
+    func action(for panelID: ChatPanelID, in target: ChannelTarget) -> OpenURLAction {
+        let key = Key(panelID: panelID, target: target)
+        if let action = actions[key] { return action }
+        // SwiftUI calls it on the main thread.
+        let action = OpenURLAction { [weak self] url in
+            MainActor.assumeIsolated { self?.open[panelID]?(url, target) ?? .systemAction }
+        }
+        actions[key] = action
+        return action
+    }
+
+    /// Lets go of the closures, which hold the surface that holds this box.
+    func forget() { open = [:] }
+}
+
 /// A channel's main chat or thread in a chat panel, from the channel's machine.
 struct ChannelConversationSurface: View {
     @Bindable var channels: ChannelsStore
@@ -44,12 +74,14 @@ struct ChannelConversationSurface: View {
     let target: ChannelTarget
     /// The window's active panel, whose chats are read as they show.
     let isActive: Bool
+    /// The open tabs of `target`'s chat alone.
     let context: WorkspaceVisibleContext?
     let headerInsets: ChannelHeaderInsets
     let focusGeneration: Int?
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
     let showsAddPanel: Bool
+    let linkActions: ChannelLinkActions
     let onActivate: () -> Void
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
@@ -85,6 +117,7 @@ struct ChannelConversationSurface: View {
             } else if let channel {
                 ChannelConversationWorkspace(
                     channels: channels,
+                    panelID: panelID,
                     channel: channel,
                     target: target,
                     isActive: isActive,
@@ -94,6 +127,7 @@ struct ChannelConversationSurface: View {
                     startsComposerCollapsed: startsComposerCollapsed,
                     showsClosePanel: showsClosePanel,
                     showsAddPanel: showsAddPanel,
+                    linkActions: linkActions,
                     onActivate: onActivate,
                     onClosePanel: onClosePanel,
                     onAddPanel: onAddPanel,
@@ -201,6 +235,7 @@ struct MarksChannelChatRead: ViewModifier {
 /// The main chat and, on wide panels, a thread beside it. Narrow panels show one at a time.
 private struct ChannelConversationWorkspace: View {
     @Bindable var channels: ChannelsStore
+    let panelID: ChatPanelID
     let channel: ChannelSummary
     let target: ChannelTarget
     let isActive: Bool
@@ -210,6 +245,7 @@ private struct ChannelConversationWorkspace: View {
     let startsComposerCollapsed: Bool
     let showsClosePanel: Bool
     let showsAddPanel: Bool
+    let linkActions: ChannelLinkActions
     let onActivate: () -> Void
     let onClosePanel: () -> Void
     let onAddPanel: () -> Void
@@ -243,11 +279,13 @@ private struct ChannelConversationWorkspace: View {
 
     private func pane(conversationID: Int?, insets: ChannelHeaderInsets, showsClose: Bool, showsAdd: Bool,
                       actions: [ChannelPaneAction] = []) -> some View {
-        ChannelConversationPane(
+        let chat = target.pane(conversationID)
+        return ChannelConversationPane(
             channels: channels,
             channel: channel,
             controller: channels.conversation(channelID: channel.id, conversationID: conversationID),
-            context: context,
+            // The tabs on screen are the panel's chat's, never those of the main chat beside it.
+            context: chat == target ? context : nil,
             headerInsets: insets,
             headerActions: actions,
             focusGeneration: focusGeneration,
@@ -259,6 +297,8 @@ private struct ChannelConversationWorkspace: View {
             onAddPanel: onAddPanel,
             onOpenThread: { onRoute(ChannelTarget(machineID: channel.machineID, channelID: channel.id, conversationID: $0, showsThreadBesideMain: true)) }
         )
+        .environment(\.openURL, linkActions.action(for: panelID, in: chat))
+        .environment(\.documentPreviewSource, .channel(panelID, panel: target, pane: chat))
         .id(ChannelConversationKey(machineID: channel.machineID, channelID: channel.id, conversationID: conversationID))
     }
 
@@ -337,7 +377,7 @@ private struct ChannelConversationPane: View {
     /// What the composer is choosing to attach: a note or another chat.
     @State private var attachmentPicker: AttachmentPickerKind?
     @Environment(\.workspaceApplicationModel) private var model
-    @Environment(\.openDocumentPreview) private var openPreview
+    private var capturePreview = DocumentPreviewAction()
 
     private var key: ChannelConversationKey { controller.key }
     private var threads: [ChannelThread] { channels.threads(for: channel.id) }
@@ -819,6 +859,7 @@ private struct ChannelConversationPane: View {
 
     private func openDraftFile(_ file: AgentFileAttachmentDraft) {
         let controller = controller
+        let openPreview = capturePreview()
         Task {
             do {
                 try await ChannelMessageFile.open(digest: file.contentHash, name: file.fileName, model: model, preview: openPreview)

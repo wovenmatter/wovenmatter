@@ -13,6 +13,9 @@ final class Writer {
   /// Another machine removed this one. Every later transaction is refused.
   private(set) var removed = false
 
+  // Check existing tabs on open, then once per transaction that can strand one.
+  private var checkTabOwners = true
+
   private init(db: Connection, machineID: String, clock: HybridClock, counter: Int64) {
     self.db = db
     self.machineID = machineID
@@ -56,11 +59,13 @@ final class Writer {
     do {
       let result = try db.transaction {
         let result = try body(self)
+        if checkTabOwners && !removed { try releaseOrphanedTabs() }
         if clock.last != before.0.last || counter != before.1 {
           try db.run("UPDATE this_machine SET clock = ?, changed = ?", [.text(clock.last?.text ?? ""), .integer(counter)])
         }
         return result
       }
+      checkTabOwners = false
       return (result, counter, counter != before.1)
     } catch {
       (clock, counter) = before
@@ -88,6 +93,10 @@ final class Writer {
     }
     let declared = Set(table.columns.map(\.name))
     var columns = values.filter { declared.contains($0.key) }
+    // A navigation from a page still open at deletion must not reclaim it.
+    if table.name == "browser_tabs", case .text(let owner)? = columns["session_id"], try tabOwnerDeleted(owner) {
+      columns["session_id"] = .null
+    }
     // Every row must travel in one sync message, so one too large is refused here.
     let whole = (current?.values(excluding: []) ?? [:]).merging(columns) { _, new in new }
     guard Self.size(of: whole) <= Self.maximumRowSize else {
@@ -263,6 +272,12 @@ final class Writer {
     for column in table.columns { columns[column.name] = incoming.values[column.name] ?? column.fallback ?? .null }
     if let seen { columns[Seen.column] = seen.value }
     try insert(table.name, columns, replacing: true)
+    // A tab can arrive after its owner's deletion. Give the correction its
+    // own stamp, so even a peer that sent the stale owner hears about it.
+    if table.name == "browser_tabs", !incoming.deleted, case .text(let owner)? = columns["session_id"],
+       try tabOwnerDeleted(owner) {
+      try put("browser_tabs", id: incoming.id, ["session_id": .null])
+    }
     try derive(table.name, id: incoming.id, values: incoming.deleted ? nil : columns)
     if table.name == Self.deletedThreadsTable, !incoming.deleted { try deleteSessions(ofThread: incoming.id) }
     if table.name == "sessions" {
@@ -308,6 +323,7 @@ final class Writer {
   /// here (and refused if they arrive later); natural-key rows are emptied;
   /// other rows become markers.
   private func cascade(from parent: Table, id: String) throws {
+    if parent.name == "sessions" || parent.name == "channels" { checkTabOwners = true }
     for child in Schema.synced {
       for link in child.parents where link.table == parent.name {
         let rows = try db.query("SELECT id, stamp FROM \(child.name) WHERE \(link.column) = ? AND deleted = 0", [.text(id)])
@@ -333,6 +349,29 @@ final class Writer {
     }
   }
 
+  /// Keep the address and loopback machine. Only a permanent deletion releases
+  /// a tab: its chat might not have synced yet, or might still be in Trash.
+  private func releaseOrphanedTabs() throws {
+    let tabs = try db.query("SELECT id, session_id FROM browser_tabs WHERE deleted = 0 AND session_id IS NOT NULL")
+    for tab in tabs {
+      guard let id = tab.text("id"), let owner = tab.text("session_id"), try tabOwnerDeleted(owner) else { continue }
+      try put("browser_tabs", id: id, ["session_id": .null])
+    }
+  }
+
+  private func tabOwnerDeleted(_ owner: String) throws -> Bool {
+    guard owner != BrowserTab.outsideOwner else { return false }
+    // A channel strip outlives its host-specific sessions, which go on a move.
+    let parts = owner.split(separator: ":")
+    if parts.count == 3, parts[0] == "channel" {
+      let channel = String(parts[1])
+      if try row("channels", channel)?.bool("deleted") == true { return true }
+      guard let thread = Int(parts[2]) else { return false }
+      return try isDeletedThread(channel, thread)
+    }
+    return try row("sessions", owner)?.bool("deleted") == true
+  }
+
   private static let deletedThreadsTable = "deleted_channel_threads"
 
   /// The deletion of channel `channelID`'s thread `conversationID` is recorded here: no copy of it
@@ -350,6 +389,7 @@ final class Writer {
 
   /// Every session that holds a deleted thread goes, on whichever machine it was.
   private func deleteSessions(ofThread id: String) throws {
+    checkTabOwners = true
     for session in try db.query("""
       SELECT id FROM sessions WHERE id > 'channel:' AND id < 'channel;' AND substr(id, -length(?1) - 1) = ':' || ?1 AND deleted = 0
       """, [.text(id)]) {

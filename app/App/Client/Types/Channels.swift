@@ -82,6 +82,15 @@ struct ChannelThread: Equatable, Identifiable, Sendable {
     }
 }
 
+extension ChannelTarget {
+    /// The chat one pane of a panel that shows this target is: the target
+    /// itself, or the main chat beside its thread, as a panel shows it alone.
+    func pane(_ conversationID: Int?) -> ChannelTarget {
+        conversationID == self.conversationID ? self
+            : ChannelTarget(machineID: machineID, channelID: channelID, conversationID: conversationID)
+    }
+}
+
 /// A channel's main chat or own thread, as the Inbox and Recents list it.
 struct ChannelChatSummary: Identifiable, Equatable, Sendable {
     let sessionID: String

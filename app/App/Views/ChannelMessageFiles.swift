@@ -7,7 +7,7 @@ import WovenProtocol
 @MainActor
 enum ChannelMessageFile {
     static func open(digest: String, name: String, model: ApplicationModel?,
-                     preview: (@MainActor (URL, String?) -> Void)?) async throws {
+                     preview: DocumentPreview?) async throws {
         let url = try await ContentFiles.file(digest: digest, name: name, server: model?.server)
         if let preview { preview(url, "content:" + digest) } else { NSWorkspace.shared.open(url) }
     }
@@ -20,7 +20,7 @@ struct ChannelUserMessage: View {
     /// Notes and chats not made into files yet: only on a message on its way.
     var references: [SessionMessageReference] = []
     @Environment(\.workspaceApplicationModel) private var model
-    @Environment(\.openDocumentPreview) private var openPreview
+    private var capturePreview = DocumentPreviewAction()
     @State private var openError: String?
 
     var body: some View {
@@ -33,6 +33,7 @@ struct ChannelUserMessage: View {
     private func open(_ attachment: SessionMessageAttachment) {
         guard let digest = attachment.contentHash else { return }
         openError = nil
+        let openPreview = capturePreview()
         Task {
             do {
                 try await ChannelMessageFile.open(digest: digest, name: attachment.fileName, model: model, preview: openPreview)

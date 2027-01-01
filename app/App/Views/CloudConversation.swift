@@ -16,7 +16,7 @@ struct ConversationDraft {
 struct CloudConversation: View {
     /// Not the preview closure itself: a view that reads a closure from its
     /// environment is drawn again on every pass of its panel, as if it changed.
-    @Environment(\.chatPanelWindowActions) private var panelWindow
+    private var capturePreview = PanelPreviewAction()
     @Environment(\.chatPanelPresence) private var panelPresence
     @Environment(\.wovenTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1000,10 +1000,11 @@ struct CloudConversation: View {
             attachmentOpenError = "This attachment is not available on this Mac."
             return
         }
+        let openPreview = capturePreview()
         Task {
             do {
                 let url = try await model.library.attachmentURL(contentHash: contentHash, fileName: fileName, mimeType: mimeType)
-                panelWindow?.openDocumentPreview?(url, nil)
+                openPreview?(url, nil)
             } catch { attachmentOpenError = error.localizedDescription }
         }
     }

@@ -10,6 +10,8 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var kind: NoteArtifactKind
   public var title: String
   public var projectID: String?
+  /// For a note or app made by an agent, the chat to open it beside.
+  public var creatorChat: String?
   /// Its place among the pinned, lowest first; 0 when it is not pinned.
   public var pinOrder: Int64
   public var pinned: Bool { pinOrder != 0 }
@@ -24,7 +26,7 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
   public var preview: String
 
   public init(id: String, kind: NoteArtifactKind, title: String, projectID: String?, pinOrder: Int64, trashed: Bool,
-              createdAt: Date, updatedAt: Date, stamp: String, preview: String) {
+              createdAt: Date, updatedAt: Date, stamp: String, preview: String, creatorChat: String? = nil) {
     self.id = id
     self.kind = kind
     self.title = title
@@ -35,6 +37,7 @@ public struct Artifact: Codable, Sendable, Hashable, Identifiable {
     self.updatedAt = updatedAt
     self.stamp = stamp
     self.preview = preview
+    self.creatorChat = creatorChat
   }
 }
 

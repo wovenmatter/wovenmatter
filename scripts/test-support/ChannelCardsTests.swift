@@ -14,7 +14,24 @@ struct ChannelCardsTests {
 
     static func check(_ passed: Bool, line: UInt = #line) { precondition(passed, "line \(line)") }
 
+    /// A main chat beside its thread is its own chat: its messages do not carry
+    /// the thread's tabs, and a link in it opens beside it, not the thread.
+    static func checkPanes() {
+        let thread = ChannelTarget(machineID: "m", channelID: "c", conversationID: 7, showsThreadBesideMain: true)
+        let main = ChannelTarget(machineID: "m", channelID: "c")
+        check(thread.pane(7) == thread && thread.pane(nil) == main && main.pane(nil) == main)
+
+        var panels = ChatPanelState()
+        _ = panels.setChannel(thread, in: .primary)
+        _ = panels.setChannel(thread.pane(7), in: .primary)
+        check(panels.activeChannelTarget == thread)
+        _ = panels.setChannel(thread.pane(nil), in: .primary)
+        panels.presentAsset(beside: .primary)
+        check(panels.activeChannelTarget == main && panels.assetPresented)
+    }
+
     static func main() {
+        checkPanes()
         func waiting(_ conversation: Int, _ prompts: String...) -> ChannelPrompts {
             ChannelPrompts(channelID: "c", conversationID: conversation, main: conversation == 1,
                            prompts: prompts.map { Prompt(id: $0, kind: .approval, text: "") })

@@ -2,15 +2,44 @@ import AppKit
 import QuickLookUI
 import SwiftUI
 
-private struct OpenDocumentPreviewKey: EnvironmentKey {
-    static let defaultValue: (@MainActor (URL, String?) -> Void)? = nil
+typealias DocumentPreview = @MainActor (URL, String?) -> Void
+/// Call at click time, before fetching a file or starting a task. The returned
+/// action belongs to that chat even if the window or panel switches meanwhile.
+typealias CaptureDocumentPreview = @MainActor (DocumentPreviewSource) -> DocumentPreview
+
+/// A panel can still show the previous chat while another loads, or a channel's
+/// main chat and thread together. Use the pane the file was clicked in.
+enum DocumentPreviewSource: Equatable {
+    case workspace
+    case chat(ChatPanelID, String?)
+    case channel(ChatPanelID, panel: ChannelTarget, pane: ChannelTarget)
+}
+
+/// Frequently redrawn transcripts read the stable panel box, not a closure.
+struct PanelPreviewAction: DynamicProperty {
+    @Environment(\.chatPanelWindowActions) private var window
+    @Environment(\.documentPreviewSource) private var source
+
+    @MainActor func callAsFunction() -> DocumentPreview? { window?.captureDocumentPreview?(source) }
+}
+
+struct DocumentPreviewAction: DynamicProperty {
+    @Environment(\.captureDocumentPreview) private var capture
+    @Environment(\.documentPreviewSource) private var source
+
+    @MainActor func callAsFunction() -> DocumentPreview? { capture?(source) }
+}
+
+private struct CaptureDocumentPreviewKey: EnvironmentKey {
+    static let defaultValue: CaptureDocumentPreview? = nil
 }
 
 extension EnvironmentValues {
+    @Entry var documentPreviewSource: DocumentPreviewSource = .workspace
     /// The containing workspace owns navigation; file services own URL preparation.
-    var openDocumentPreview: (@MainActor (URL, String?) -> Void)? {
-        get { self[OpenDocumentPreviewKey.self] }
-        set { self[OpenDocumentPreviewKey.self] = newValue }
+    var captureDocumentPreview: CaptureDocumentPreview? {
+        get { self[CaptureDocumentPreviewKey.self] }
+        set { self[CaptureDocumentPreviewKey.self] = newValue }
     }
 }
 

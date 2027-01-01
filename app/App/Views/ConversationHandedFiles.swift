@@ -44,7 +44,7 @@ struct ConversationHandedFiles: View {
 struct ConversationHandedFileChip: View {
     /// A chip never takes more than this; its name truncates in the middle.
     private static let maximumNameWidth: CGFloat = 240
-    @Environment(\.openDocumentPreview) private var openPreview
+    private var capturePreview = DocumentPreviewAction()
     @Environment(\.workspaceApplicationModel) private var model
     @Environment(\.wovenTheme) private var theme
     let file: Attachment
@@ -100,6 +100,7 @@ struct ConversationHandedFileChip: View {
     }
 
     private func preview() {
+        let openPreview = capturePreview()
         perform { url in
             if let openPreview { openPreview(url, "content:" + file.digest) } else { NSWorkspace.shared.open(url) }
         }

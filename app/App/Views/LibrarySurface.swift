@@ -55,7 +55,7 @@ struct LibrarySurface: View {
 /// Every link, image and file exchanged with agents, in one stream.
 private struct LibraryHistory: View {
     @Environment(\.wovenTheme) private var theme
-    @Environment(\.openDocumentPreview) private var openPreview
+    private var capturePreview = DocumentPreviewAction()
     @Bindable var library: LibraryItemsStore
     let toolbar: LibraryToolbar
     let onShowInConversation: (WorkspaceLibraryItem) -> Void
@@ -271,7 +271,7 @@ private struct LibraryHistory: View {
                             LibraryRow(
                                 item: item,
                                 preparing: library.preparing.contains(item.id),
-                                onOpen: { if let openPreview { library.open(item, onOpenFile: openPreview) } },
+                                onOpen: { if let openPreview = capturePreview() { library.open(item, onOpenFile: openPreview) } },
                                 onDownload: { library.download(item) },
                                 onShowInConversation: { onShowInConversation(item) })
                         }

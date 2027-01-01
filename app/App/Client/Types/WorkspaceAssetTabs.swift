@@ -1,6 +1,113 @@
 import Foundation
+import WovenProtocol
 
-/// Window/workspace state only. Never persisted or associated with a chat.
+/// The first successful list is the library already on this Mac. Only a
+/// newly arrived creation opens a tab, never an edit, reordering or restore.
+struct ArtifactArrivals {
+  private var seen: Set<String> = []
+  private var loaded = false
+  private let started: Date
+
+  init(started: Date = Date()) { self.started = started }
+
+  mutating func newTabs(in artifacts: [Artifact]) -> [(id: String, chat: String)] {
+    defer { loaded = true }
+    // The list is newest first. Select the newest creation last.
+    return artifacts.reversed().compactMap { artifact in
+      guard seen.insert(artifact.id).inserted, loaded, artifact.createdAt >= started,
+            !artifact.trashed, let chat = artifact.creatorChat else { return nil }
+      return (artifact.id, chat)
+    }
+  }
+}
+
+/// A browser action holds just its strip, but desktop input needs the Mac
+/// to itself. A rejected action never releases a running action’s slot.
+struct AutomationAccess {
+  enum Target: Hashable { case browser(ChatAssetStrips.Owner), computer }
+  private var active: Set<Target> = []
+
+  mutating func begin(_ target: Target) -> Bool {
+    guard !active.contains(.computer), target != .computer || active.isEmpty else { return false }
+    return active.insert(target).inserted
+  }
+
+  mutating func end(_ target: Target) { active.remove(target) }
+}
+
+/// The primary panel shows one strip at a time. A page can keep working in
+/// another strip without changing which strip the window shows.
+struct ChatAssetStrips {
+  enum Owner: Hashable {
+    case draft, chat(String), unassigned
+
+    /// Agents outside Woven have no chat. They share a dedicated browser,
+    /// never a chat's tabs, the draft, or the person's unassigned tabs.
+    static let outside = Self.chat(BrowserTab.outsideOwner)
+
+    init(caller: String?) {
+      self = caller.map(Self.chat) ?? .outside
+    }
+
+    init(savedSession: String?) {
+      self = savedSession.map(Self.chat) ?? .unassigned
+    }
+
+    var sessionID: String? {
+      if case .chat(let id) = self { return id }
+      return nil
+    }
+  }
+
+  var current = Owner.draft
+  private var strips: [Owner: WorkspaceAssetTabs] = [:]
+  subscript(owner: Owner) -> WorkspaceAssetTabs {
+    get { strips[owner] ?? WorkspaceAssetTabs() }
+    set { strips[owner] = newValue.tabs.isEmpty ? nil : newValue }
+  }
+
+  mutating func openNote(_ id: String, for target: Owner, automatic: Bool = false) throws {
+    // Don't interrupt the person working in an open tab. A hidden chat
+    // still selects its new document for their return.
+    if automatic, target == current, self[target].isPresented {
+      guard self[target].noteIDs.count < WorkspaceAssetTabs.maximumNotes else { throw WorkspaceAssetTabs.Capacity.notes }
+      self[target].add(.note(id))
+    } else {
+      try self[target].open(.note(id))
+    }
+  }
+
+  func owner(of id: UUID) -> Owner? {
+    strips.first { $0.value.tabs.contains(.browser(id)) }?.key
+  }
+
+  func contains(_ tab: WorkspaceAssetTabs.Tab) -> Bool {
+    strips.values.contains { $0.tabs.contains(tab) }
+  }
+
+  mutating func removeEverywhere(_ tab: WorkspaceAssetTabs.Tab) {
+    for owner in strips.keys where self[owner].tabs.contains(tab) { self[owner].close(tab) }
+  }
+
+  mutating func restore(_ id: UUID, to owner: Owner) {
+    if self[owner].tabs.contains(.browser(id)) { return }
+    if let previous = self.owner(of: id) { self[previous].close(.browser(id)) }
+    self[owner].add(.browser(id))
+  }
+
+  /// The agent may already have opened pages by the time startChat returns.
+  mutating func startChat(_ id: String) -> [UUID] {
+    guard var draft = strips.removeValue(forKey: .draft) else { return [] }
+    let browsers = draft.browserIDs
+    let opened = self[.chat(id)]
+    for tab in opened.tabs { draft.add(tab) }
+    if opened.isPresented, let selected = opened.selected { draft.select(selected) }
+    self[.chat(id)] = draft
+    return browsers
+  }
+}
+
+/// Tab order, selection and visibility for one chat on this Mac.
 public struct WorkspaceAssetTabs: Equatable, Sendable {
   public enum Tab: Hashable, Identifiable, Sendable {
     case note(String)
