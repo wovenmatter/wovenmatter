@@ -43,19 +43,28 @@ final class Asked {
     }
 }
 
+/// One press of Send, and how far it got.
+@MainActor
+final class Press {
+    /// Which of the messages the person wrote, and what its note said.
+    let message: Int, note: String
+    /// The id it went out by, once its files were read.
+    var name: String?
+    var arrived = false, withdrawn = false
+    init(message: Int, note: String) { (self.message, self.note) = (message, note) }
+}
+
 /// The conversation as its channel's machine holds it, and the one connection to it. It answers as `channels/src`
 /// does: what is queued comes whole, after the entries, with the revision it is of.
 @MainActor
 final class ServerConnection {
     struct Message { let id: Int, text: String, name: String, digest: String? }
     var live = true
-    /// One of an earlier release says nothing of its queue.
-    var isOld = false
     /// The thread was deleted.
     var isGone = false
     private(set) var entries: [Message] = []
     private(set) var queue: [Message] = []
-    private(set) var withdrawn: Set<String> = []
+    var presses: [Press] = []
     private(set) var running = true
     private(set) var revision = 1
     private(set) var contents: [[String: JSONValue]] = []
@@ -72,11 +81,8 @@ final class ServerConnection {
 
     // MARK: The app's side
 
-    /// Every name a message was sent by.
-    private(set) var names: Set<String> = []
-
     func ask(_ kind: Asked.Kind) -> Asked {
-        if case .send(let fields) = kind, let name = fields["clientId"]?.string { names.insert(name) }
+        if case .send(let fields) = kind, let name = fields["clientId"]?.string { presses.last?.name = name }
         let request = Asked(kind)
         asked.append(request)
         return request
@@ -170,6 +176,7 @@ final class ServerConnection {
     private func send(_ fields: [String: JSONValue]) -> JSONValue {
         let name = fields["clientId"]?.string ?? ""
         revision += 1
+        presses.last?.arrived = true
         let entry = entries.first { $0.name == name }
         if entry != nil || queue.contains(where: { $0.name == name }) {
             var answer: [String: JSONValue] = ["duplicate": .bool(true), "revision": .integer(Int64(revision))]
@@ -179,7 +186,7 @@ final class ServerConnection {
         contents.append(fields)
         queue.append(Message(id: 0, text: fields["text"]?.string ?? "", name: name, digest: Self.digest(fields)))
         if running { commit() } else { running = true; receive() }
-        return .object(isOld ? [:] : ["revision": .integer(Int64(revision))])
+        return .object(["revision": .integer(Int64(revision))])
     }
     static func digest(_ fields: [String: JSONValue]) -> String? {
         try? fields["attachments"]?.decode([Attachment].self).first?.digest
@@ -187,34 +194,34 @@ final class ServerConnection {
 
     /// The running turn takes what waits.
     func receive() {
-        let news = queue.map { add($0.text, $0.name, $0.digest) }
+        for message in queue { add(message.text, message.name, message.digest) }
         queue = []
-        commit(news)
+        commit()
     }
 
     /// Stop, on any device.
     func stop() {
-        withdrawn.formUnion(queue.map(\.name))
+        for press in presses where press.arrived && queue.contains(where: { $0.name == press.name }) { press.withdrawn = true }
         queue = []
         running = false
-        commit([#"{"kind":"run","state":"end"}"#])
+        commit(#"{"kind":"run","state":"end"}"#)
     }
 
     /// Messages from elsewhere.
     func say(_ count: Int, _ text: String) {
-        commit((0..<count).map { _ in add(text, "other-\(next)", nil) })
+        for _ in 0..<count { add(text, "other-\(next)", nil) }
     }
 
-    private func add(_ text: String, _ name: String, _ digest: String?) -> String {
+    private func add(_ text: String, _ name: String, _ digest: String?) {
         entries.append(Message(id: next, text: text, name: name, digest: digest))
         next += 1
-        return #"{"kind":"entry","entry":\#(wire(entries.last!))}"#
+        events.append([#"{"kind":"entry","entry":\#(wire(entries.last!))}"#])
     }
 
-    /// Tells what is new, and then of the queue when it changed or a message was taken since.
-    private func commit(_ news: [String] = []) {
-        var news = news
-        if !isOld, told != revision || wasQueued != queue.map(\.name) {
+    /// Tells of the queue when it changed or a message was taken since: after the entries, each of which comes alone.
+    private func commit(_ event: String? = nil) {
+        var news = [event].compactMap(\.self)
+        if told != revision || wasQueued != queue.map(\.name) {
             news.append(#"{"kind":"waiting","waiting":\#(waiting),"revision":\#(revision)}"#)
         }
         (told, wasQueued) = (revision, queue.map(\.name))
@@ -229,7 +236,7 @@ final class ServerConnection {
     /// With a page of the newest entries.
     private func snapshot() -> String {
         #"{"channelId":"c","conversationId":1,"mainConversationId":1,"entries":[\#(entries.suffix(200).map(wire).joined(separator: ","))],"#
-            + #""running":\#(running)"# + (isOld ? "}" : #","waiting":\#(waiting),"revision":\#(revision)}"#)
+            + #""running":\#(running),"waiting":\#(waiting),"revision":\#(revision)}"#
     }
 }
 
@@ -272,7 +279,7 @@ final class ChannelsStore {
 
 /// One thing that happens, to the person, the connection or the channel.
 enum Step: String, CaseIterable {
-    case send, filesRead, sendArrives, sendAnswered, sendLost
+    case send, filesRead, filesFail, sendArrives, sendAnswered, sendLost
     case eventArrives, turnTakesQueue
     case stopHere, stopArrives, stopAnswered, stopElsewhere
     case disconnect, reconnect, subscriptionEnds, openArrives, openAnswered, oldOpenAnswered, leaveAndReturn
@@ -281,8 +288,8 @@ enum Step: String, CaseIterable {
     /// How much longer it makes an order. What can happen at any time weighs more, so it happens a few times in one.
     var weight: Int {
         switch self {
-        case .noteChanges, .subscriptionEnds: 4
-        case .stopHere, .stopElsewhere, .disconnect: 3
+        case .subscriptionEnds: 5
+        case .stopHere, .stopElsewhere, .disconnect, .noteChanges: 3
         case .leaveAndReturn: 2
         default: 1
         }
@@ -296,7 +303,7 @@ struct ChannelChatStoreTests {
     let chat: ChannelChatStore
     let key = ChannelConversationKey(machineID: "m", channelID: "c", conversationID: nil)
     var server: ServerConnection { channels.server }
-    var faded: [String] { chat.state.pending.map(\.text) }
+    var faded: [String] { chat.pending.map(\.text) }
     var shown: [String] { chat.state.entries.map(\.text) }
     var composer: String { channels.drafts[key].text }
 
@@ -314,9 +321,8 @@ struct ChannelChatStoreTests {
     }
 
     /// A chat on screen whose channel is in a turn.
-    static func opened(old: Bool = false, saying text: String? = nil) async -> Self {
+    static func opened(saying text: String? = nil) async -> Self {
         let test = Self()
-        test.server.isOld = old
         if let text { test.server.say(1, text) }
         test.chat.attach()
         await test.quiet()
@@ -349,9 +355,12 @@ struct ChannelChatStoreTests {
         switch step {
         case .send:
             guard chat.isReady, !chat.sending else { return nil }
+            let written = (server.presses.last?.message ?? 0) + (composer.isEmpty ? 1 : 0)
+            func press() { server.presses.append(Press(message: written, note: channels.note)) }
             if composer.isEmpty {
-                guard server.names.count < 2 else { return nil }
+                guard written < 3 else { return nil }
                 return {
+                    press()
                     channels.drafts[key].text = Self.words
                     channels.drafts[key].attachments = [.reference(.init(kind: .note, resourceID: "n", titleSnapshot: "Note"))]
                     _ = chat.send(context: nil)
@@ -360,8 +369,9 @@ struct ChannelChatStoreTests {
                     if let files = server.first(isFiles) { server.arrive(files); server.answer(files) }
                 }
             }
-            return { _ = chat.send(context: nil) }
+            return { press(); _ = chat.send(context: nil) }
         case .filesRead: return once(isFiles, arrived: false) { server.arrive($0); server.answer($0) }
+        case .filesFail: return once(isFiles, arrived: false) { server.answer($0, lost: true) }
         case .sendArrives: return once(isSend, arrived: false, server.arrive)
         case .sendAnswered: return once(isSend, arrived: true) { server.answer($0) }
         case .sendLost: return server.first(isSend).map { request in { server.answer(request, lost: true) } }
@@ -380,37 +390,43 @@ struct ChannelChatStoreTests {
         case .oldOpenAnswered: return once({ isOpen($0) && $0 !== server.follower }, arrived: true) { server.answer($0) }
         case .leaveAndReturn:
             return !server.live ? nil : { chat.detach(); server.leave(); chat.attach() }
-        case .noteChanges: return channels.note == "second" || server.names.isEmpty ? nil : { channels.note = "second" }
+        case .noteChanges: return channels.note == "second" || server.presses.isEmpty ? nil : { channels.note = "second" }
         }
     }
 
     /// The same words each time, which someone else said before: only ids tell messages apart.
     private static let words = "Hello"
 
-    /// What is wrong now, if anything: a message the person sent is in the composer, faded, in the chat or withdrawn by
-    /// a stop, and nowhere twice. `written`: how many they wrote.
-    private func fault(written: Int, quiet: Bool) -> String? {
-        let names = server.entries.map(\.name) + server.queue.map(\.name)
-        if Set(names).count != names.count { return "the channel has a message twice" }
-        let waiting = chat.state.pending.map(\.id)
-        if Set(waiting).count != waiting.count { return "a message is faded twice" }
+    /// What is wrong now, if anything. What the last press of Send for each message sent is in the composer, faded, in
+    /// the chat or withdrawn by a stop since it arrived, and nowhere twice.
+    private func fault(quiet: Bool) -> String? {
+        let presses = server.presses, there = server.entries.map(\.name) + server.queue.map(\.name)
+        let pressed = there.compactMap { name in presses.first { $0.name == name }.map { "\($0.message) \($0.note)" } }
+        if Set(there).count != there.count || Set(pressed).count != pressed.count { return "the channel has a message twice" }
+        let faded = chat.pending.map(\.id)
         // What the saved copy has, one that still shows as waiting there can have too.
-        guard server.live, !chat.loading else { return nil }
-        let inChat = shown.count { $0 == Self.words } - 1
-        let places = (composer.isEmpty ? 0 : composer.split(separator: "\n").count) + waiting.count + inChat
-        if places + server.withdrawn.count < written { return "a message is lost" }
-        // One whose note changed before it was sent again is another, beside the one the channel has.
-        if places > written + (channels.note == "first" ? 0 : 1) { return "a message shows twice" }
+        guard server.live, !chat.loading else { return Set(faded).count == faded.count ? nil : "a message is faded twice" }
+        let inChat = Set(chat.state.entries.map(\.id)), entered = server.entries.filter { inChat.contains($0.id) }.map(\.name)
+        let held = composer.isEmpty ? nil : presses.last
+        let heldName = presses.last { $0.message == held?.message && $0.name != nil }?.name
+        // One whose files were not read was not sent: what came before it proves nothing of it.
+        let places = faded + entered + (held?.name.map { [$0] } ?? faded.filter { $0 == heldName })
+        if Set(places).count != places.count { return "a message shows twice" }
+        for press in Dictionary(grouping: presses, by: \.message).values.compactMap(\.last) where press !== held && !press.withdrawn {
+            let isOnItsWay = chat.sending && press === presses.last
+            let name = press.name ?? (isOnItsWay ? presses.last { $0.message == press.message && $0.name != nil }?.name : nil)
+            guard let name, places.contains(name) else { return "a message is lost" }
+        }
         guard quiet else { return nil }
-        if Set(waiting) != Set(server.queue.map(\.name)) { return "faded is not what the channel has queued" }
-        if inChat != server.entries.count - 1 { return "an entry does not show" }
+        if Set(faded) != Set(server.queue.map(\.name).filter { $0 != heldName }) { return "faded is not what the channel has queued" }
+        if entered.count != server.entries.count { return "an entry does not show" }
         return nil
     }
 
     /// What tells one state of everything from another.
     private func print() -> [[Substring]] {
-        var parts = ["\(chat.state.pending.map(\.id))", "\(server.entries.map(\.name))", "\(server.queue.map(\.name))",
-                     "\(server.withdrawn) \(server.running) \(server.live) \(server.events)", "\(composer) \(channels.note) \(shown.count)",
+        var parts = ["\(chat.pending.map(\.id))", "\(server.entries.map(\.name))", "\(server.queue.map(\.name))",
+                     "\(server.running) \(server.live) \(server.events)", "\(composer) \(channels.note) \(shown.count)",
                      "\(chat.loading) \(chat.isReady)"]
         // Everything the store itself remembers, whatever it is called, but not when.
         for child in [Mirror(reflecting: chat), Mirror(reflecting: chat.state), Mirror(reflecting: channels.drafts)].flatMap(\.children) {
@@ -418,6 +434,7 @@ struct ChannelChatStoreTests {
                                              "_$observationRegistrar"].contains(label) else { continue }
             parts.append("\(label) \(child.value)")
         }
+        for press in server.presses { parts.append("\(press.message) \(press.note) \(press.name ?? "-") \(press.arrived) \(press.withdrawn)") }
         for request in server.asked {
             parts.append("\(request.kind) \(request.answer.map { "\($0)" } ?? "-") \(request === server.follower)")
         }
@@ -447,20 +464,19 @@ struct ChannelChatStoreTests {
     /// Plays `steps`, or nil when the last cannot follow on the others, and lets everything under way end from a new state.
     private static func play(_ steps: [Step]) async -> Order? {
         let test = await opened(saying: words)
-        var order = Order(), written = 0
+        var order = Order()
         for step in steps {
             guard let action = test.action(step) else { return nil }
-            if step == .send, test.composer.isEmpty { written += 1 }
             await action()
             await test.settle()
             order.steps.append(step)
         }
-        order.fault = test.fault(written: written, quiet: false)
+        order.fault = test.fault(quiet: false)
         order.isNew = seen.insert(test.print()).inserted
         guard order.fault == nil, order.isNew else { return order }
         if let reconnect = test.action(.reconnect) { await reconnect() }
         await test.quiet()
-        order.fault = test.fault(written: written, quiet: true).map { "in the end, " + $0 }
+        order.fault = test.fault(quiet: true).map { "in the end, " + $0 }
         return order
     }
 
@@ -509,7 +525,6 @@ struct ChannelChatStoreTests {
         await sentAgainAsItWas()
         await longAgo()
         await whileAway()
-        await onAnEarlierRelease()
         await inADeletedThread()
     }
 
@@ -597,25 +612,6 @@ struct ChannelChatStoreTests {
         test.chat.reopen()
         await test.settle()
         check(!test.chat.isReady && test.faded == ["Hello"] && test.shown == ["Hello"])
-    }
-
-    /// A channel's machine with an earlier release does not say what is queued: one a stop withdrew waits until the
-    /// chat is opened again.
-    private static func onAnEarlierRelease() async {
-        let test = await opened(old: true)
-        await test.send("Hello")
-        await test.quiet()
-        check(test.faded == ["Hello"])
-        test.server.receive()
-        await test.quiet()
-        check(test.faded.isEmpty && test.shown == ["Hello"])
-        await test.send("Stop")
-        test.server.stop()
-        await test.quiet()
-        check(test.faded == ["Stop"])
-        await test.action(.leaveAndReturn)?()
-        await test.quiet()
-        check(test.faded.isEmpty && test.composer.isEmpty)
     }
 
     private static func inADeletedThread() async {

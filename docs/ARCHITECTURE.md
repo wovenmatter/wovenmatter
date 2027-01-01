@@ -1773,9 +1773,11 @@ keeps it for all its channels.
   its text and attachments are the same, the contents of attached notes and chats included. What the app
   adds by itself, such as the context, does not count: the first to arrive stands with its own. Sent again, it
   shows by that id at once, and a new id is only ever one nothing was sent by. The runtime finds it by its id in
-  the channel's own tables and adds it once; its answer names the entry of one that waits no more. A failed send
-  counts as delivered only if the channel has the message then. When the app hears later that it has, the
-  message leaves the composer, if untouched.
+  the channel's own tables and adds it once; its answer names the entry of one that waits no more. Only its entry
+  says that a message whose send failed was delivered: one that is queued can still be withdrawn by a stop. So
+  the composer holds it until then, and while it does the message is not shown faded as well. When the entry
+  comes it leaves the composer, if untouched. A press of Send that fails before the message goes out, as when a
+  file cannot be read, always puts the draft back to stay, as its note can say something else by now.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever

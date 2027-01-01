@@ -190,9 +190,13 @@ struct ChannelConversationState: Equatable, Sendable {
         var files: [Attachment]?
         /// What the person sent, without what the app adds, once it went out.
         var content: [String: JSONValue]?
-        /// It waits, named or not, until the channel's list is of this revision. 0 once it failed.
+        /// The last press of Send got as far as sending it.
+        var isSent = false
+        /// An earlier press did, and its entry came.
+        var hasEntry = false
+        /// It waits, named or not, until the channel's list is of this revision.
         var until = Self.onItsWay
-        static let onItsWay = Int.max
+        static let onItsWay = Int.max, failed = -1
     }
 
     var entries: [ChannelDisplayEntry] = []
@@ -205,7 +209,7 @@ struct ChannelConversationState: Equatable, Sendable {
     var plan: [PlanEntry] = []
     /// What the channel works toward here until it is met or deleted.
     var goal: String?
-    /// Every message sent from here whose entry has not come.
+    /// The messages sent from here whose entry has not come, nor word that it will not.
     var sent: [Pending] = []
     /// What is queued there, as the channel last said, and how new that is.
     var queued: Set<String> = []
@@ -389,10 +393,8 @@ extension ChannelConversationState {
         streaming = snapshot.streaming
         plan = snapshot.plan ?? []
         let recorded = Set(snapshot.entries.compactMap(\.clientId))
-        queued = Set(snapshot.waiting ?? [])
-        revision = snapshot.revision ?? 0
-        // An earlier release does not say what is queued.
-        self.sent = sent.filter { !recorded.contains($0.id) && (snapshot.revision != nil || $0.until == Pending.onItsWay) }
+        self.sent = sent.filter { !recorded.contains($0.id) }
+        apply(.waiting(snapshot.waiting ?? [], revision: snapshot.revision ?? 0))
     }
 
     /// What is kept of `previous` while its channel is away.
@@ -400,9 +402,6 @@ extension ChannelConversationState {
         self.init()
         (sent, queued, revision) = (previous.sent, previous.queued, previous.revision)
     }
-
-    /// The channel has the message `id`, sent from here.
-    func has(_ id: String) -> Bool { queued.contains(id) || !sent.contains { $0.id == id } }
 
     /// Saves what became of a sent message, unless its entry came meanwhile.
     mutating func update(_ message: Pending) {
@@ -432,6 +431,8 @@ extension ChannelConversationState {
         case .waiting(let ids, let revision):
             queued = Set(ids)
             self.revision = revision
+            // One it took by then and does not name came before this page, or a stop withdrew it.
+            sent.removeAll { (0...revision).contains($0.until) && !queued.contains($0.id) }
         case .error:
             break
         }
