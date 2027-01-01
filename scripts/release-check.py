@@ -9,8 +9,9 @@ Sparkle, Cua Driver, the Swift toolchain and SQLite the Linux server is built
 with, Lucide, and the exact-pinned GitHub Actions). Packages are
 taken as upstream ships them, so what they pin themselves is not listed.
 Also lists known vulnerabilities in what ships (npm audit of production
-dependencies, OSV for resolved Swift packages, newer Node security releases), and
-copies of one selection that disagree. iPhone-only packages (`ios/`) are out
+dependencies, which scripts/verify-js-payload.py holds a built app to, OSV for resolved Swift packages, newer Node security releases), in
+the npm that builds the app, listed apart because it never ships, and copies
+of one selection that disagree. iPhone-only packages (`ios/`) are out
 of scope. Changes nothing; prints a Markdown report.
 --security-only skips ordinary upstream version checks. Exit 1 for findings,
 2 for incomplete checks, 0 otherwise. Review findings before publication.
@@ -23,7 +24,10 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCKFILES = ['default-agent', 'channels', 'harnesses/npm-runtime']
+# What the app and a Linux install carry, and the npm that only builds them.
+SHIPPED = ['default-agent', 'channels', 'adapters']
+BUILD_TOOLING = ['scripts/build-npm']
+LOCKFILES = SHIPPED + BUILD_TOOLING
 SWIFT_GRAPHS = ['app/Package.resolved', 'server/Package.resolved', 'library/Package.resolved']
 SWIFT_MANIFESTS = ['server/Package.swift', 'library/Package.swift']
 PINNED_ACTIONS = ['.github/workflows/release.yml', '.github/workflows/pr-author.yml']
@@ -93,6 +97,7 @@ def npm_section(outdated, vulnerable):
 def npm_security(outdated, vulnerable):
     failures = []
     for folder in LOCKFILES:
+        graph = 'production graph' if folder in SHIPPED else 'build tooling, never ships'
         try:
             findings = npm(folder, 'audit', '--omit=dev')
         except (OSError, subprocess.SubprocessError, ValueError) as error:
@@ -104,7 +109,7 @@ def npm_security(outdated, vulnerable):
             remedy = 'fix available' if fix else 'no fix published'
             if isinstance(fix, dict) and fix.get('isSemVerMajor'):
                 remedy = f'npm suggests {fix["name"]} {fix["version"]} (breaking change)'
-            vulnerable.append(f'**{item["severity"]}** npm `{name}` in `{folder}` (production graph): '
+            vulnerable.append(f'**{item["severity"]}** npm `{name}` in `{folder}` ({graph}): '
                               f'{"; ".join(titles) or "via " + ", ".join(map(str, item.get("via", [])))} — {remedy}')
 
     if failures:
@@ -188,10 +193,10 @@ def node_section(outdated, vulnerable):
         vulnerable.append(f'**security** Node {node} (ships): newer security releases {", ".join(security)}')
 
 def npm_runtime_section(outdated, vulnerable):
-    npm_record = record('harnesses/npm-version.json')['version']
+    npm_record = record('scripts/build-npm/npm-version.json')['version']
     newest = fetch('https://registry.npmjs.org/npm/latest')['version']
     if numeric(npm_record) < numeric(newest):
-        outdated.append(f'npm (bundled tooling, `harnesses/npm-version.json`): {npm_record} → {newest}')
+        outdated.append(f'npm (build tooling, `scripts/build-npm/npm-version.json`): {npm_record} → {newest}')
 
 def mac_section(outdated, vulnerable):
     cef = record('app/Browser/cef-version.json')

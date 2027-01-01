@@ -44,12 +44,18 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
 10. No code for old data, old releases or old behaviour, and nothing to stay
-    compatible with. The three exceptions are the conversions of folders from
+    compatible with. The four exceptions are the conversions of folders from
     before projects into projects, of pages and sheets into notes, and of what
-    earlier releases saved under the channels' earlier name, all described
-    below.
+    earlier releases saved under the channels' earlier name, and the removal
+    of the packages earlier releases downloaded, all described below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
+12. Woven Matter's own software comes only with Woven Matter: the Pi Durable SDK,
+    the ACP adapters and every other package Node runs are the ones locked,
+    audited and shipped with the release, and an installed machine never installs or
+    updates a package. The harness CLIs are the person's own: none ships, and
+    only the person asks for one to be installed or updated, with its vendor's
+    own installer or updater.
 
 ## Layout
 
@@ -61,14 +67,16 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | `app/` | The Mac UI, and the entry point that starts the server from the signed app. | `protocol/`; `server/` only at that entry point |
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
 | `channels/` | The channel runtime, run by the server as a Node child process. | |
-| `harnesses/` | The harness catalog and adapters. | |
+| `adapters/` | The locked ACP adapters for Codex and Claude Code, run by the server as Node child processes. | |
+| `harnesses/` | The harness catalog and what wraps the CLIs. | |
 | `ios/` | The iPhone and iPad app: the UI, and the host that runs the server's core and Pi Durable in the app. | `protocol/`; `library/` and the server's core only in that host |
 
 The build enforces the dependency column. View code cannot reach the library
 because nothing it can import exposes it; on a device only the in-app host
 (`ios/Sources/WovenDevice/`) imports the library and the core.
 
-Node runs Pi Durable, channels and adapter tools. The server is Swift.
+Node runs Pi Durable, channels and the ACP adapters. It ships without npm.
+The server is Swift.
 
 ## Machines
 
@@ -119,11 +127,13 @@ its **folder** too.
 On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static
 `woven-server` for that machine's architecture with its own copy of Pi Durable,
-the channel runtime and the harness files in one archive. The Mac bundles only its own
+the channel runtime, the ACP adapters and the harness files in one archive. The Mac bundles only its own
 Chromium. Linux downloads Node from nodejs.org and Chrome Headless Shell
 for its architecture from Playwright's CDN. It verifies both SHA-256 hashes
 against the Mac's records and downloads each again only when its version
-changes. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+changes. It keeps only Node itself from that archive, never its npm. An update
+removes the npm earlier releases kept there, and leaves any command someone
+installed with it. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
 The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to
@@ -396,9 +406,13 @@ the chat had before is kept in `earlier_native_sessions`. The runtimes are
 Codex, Claude Code, Grok Build, OpenCode, Pi Durable and channels. All six sit
 behind one adapter interface in the server and are treated alike:
 
-- Codex and Claude Code run behind ACP adapters. The server installs an
-  adapter by itself, with the npm bundled beside it, as soon as it finds that
-  CLI without one. Installing an adapter never installs or updates the CLI.
+- Codex and Claude Code run behind ACP adapters, which ship with the server
+  (`adapters/`) and drive the person's own CLI. Node runs an adapter by its
+  full path. A harness is ready as soon as its CLI is there.
+- Earlier releases downloaded adapters and Pi Durable SDK updates into the
+  data folder. Nothing reads them now, newer or not. As it starts, the server
+  removes them (`EarlierPackages.swift`), or leaves them for its next start
+  while a process an earlier server started may still load a file of theirs.
 - Codex on a Mac loads its own desktop plugins from its usual Codex home.
   In Mac chats, `harnesses/codex-app-server.sh` runs the installed CLI.
   Its output filter presents Computer Use app approvals as separate requests
@@ -409,8 +423,8 @@ behind one adapter interface in the server and are treated alike:
 - The runtime keeps its own native log, in its own storage, in its own format.
   Pi Durable and channels use their SDK's stock SQLite storage in their own files.
 - The server keeps the runtime's process alive between turns, as a terminal
-  would. It does not stop and replay it after each turn. After a CLI,
-  adapter or SDK changes, the server retires the old process only when
+  would. It does not stop and replay it after each turn. After a CLI
+  changes, the server retires the old process only when
   idle, checking again at turn end and before the next input or settings
   change. Work left running, questions, tools and subagents defer this.
   The next interaction loads the same native session with its saved
@@ -587,8 +601,7 @@ behind one adapter interface in the server and are treated alike:
   A draft follows its machine’s options across changes and reconnections. Shared
   settings provide initial choices until the machine answers. Discovery seeds
   last-used choices only where there are none.
-- Pi Durable uses the separately installed SDK when it is newer than the one
-  in the app. Each session keeps the SDK it started with.
+- Pi Durable and channels use the SDK that ships with the server, and no other.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

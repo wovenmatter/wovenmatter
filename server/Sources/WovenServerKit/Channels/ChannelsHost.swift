@@ -102,7 +102,6 @@ actor ChannelsHost {
   private var generation = 0
   private var nextID = 0
   private var pending: [String: Pending] = [:]
-  private var restartRequested = false
 
   // Subscribers on this server.
   private var everyone: [UUID: Events.Continuation] = [:]
@@ -359,11 +358,6 @@ actor ChannelsHost {
         message = ProtocolError(error).message
       }
       if Task.isCancelled { break }
-      if restartRequested {
-        restartRequested = false
-        failures = 0
-        continue
-      }
       if ContinuousClock.now - began > .seconds(60) { failures = 0 }
       failures += 1
       setStatus(localStatus(.failed, message: message))
@@ -375,15 +369,13 @@ actor ChannelsHost {
     let manager = FileManager.default
     try manager.createDirectory(at: runtimeFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runtimeFolder.path)
-    let pi = dataFolder.appendingPathComponent("pi-durable", isDirectory: true)
     try manager.createDirectory(at: channelsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try manager.createDirectory(at: pi, withIntermediateDirectories: true)
     let socketPath = try SocketFolder.path("runtime.sock", for: dataFolder)
     let settings = try await library.setting(channelsSettingsSetting)?.value
     sharedSettings = settings
     let config = ChannelsRuntimeConfig(
       dataDir: channelsFolder.path, folders: channelFolders.path, socket: socketPath,
-      piDurable: .init(bundle: Resources.defaultAgent.path, directory: pi.path),
+      piDurable: .init(bundle: Resources.defaultAgent.path),
       settings: settings, suspended: heldChannels, earlierEngine: earlierEngine)
     try config.write(to: configURL)
     return config
@@ -539,8 +531,6 @@ actor ChannelsHost {
     guard connection?.generation == current,
           let message = try? Wire.decoder.decode(JSONValue.self, from: Data(text.utf8)) else { return }
     switch message["type"]?.string {
-    case "runtime.updating":
-      restartRequested = true
     case "channels.changed":
       Task { await self.channelsChanged?() }
       route(message)

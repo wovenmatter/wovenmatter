@@ -106,20 +106,16 @@ struct SettingsDefaultAgentView: View {
     private var softwareSummary: String {
         guard let scopeMachineID else { return "Not checked" }
         let state = agent.sdkState(on: scopeMachineID)
+        if let version = state.version { return version }
         if state.busy { return "Checking" }
-        if state.error != nil { return "Couldn’t check" }
-        guard let sdks = state.status?.sdks else { return "Not checked" }
-        guard !sdks.isEmpty else { return "Couldn’t check" }
-        if sdks.contains(where: { $0.installedVersion == nil }) { return "Not installed" }
-        if sdks.contains(where: { $0.updateAvailable || $0.consistent == false }) { return "Update available" }
-        return sdks.allSatisfy { $0.latestVersion != nil } ? "Up to date" : "Couldn’t check"
+        return state.error == nil ? "Not checked" : "Couldn’t check"
     }
 
     private func requestSDKStatus() {
         guard let scopeMachineID else { return }
         let state = agent.sdkState(on: scopeMachineID)
-        guard state.status == nil, !state.busy else { return }
-        agent.requestSDK(.status, on: scopeMachineID)
+        guard state.version == nil, !state.busy else { return }
+        agent.readSDK(on: scopeMachineID)
     }
 
     private var scopeSection: some View {

@@ -2,7 +2,7 @@
 set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 agent_root="$repo_root/default-agent"
-# One tested Node stable record for this bundle, CI, and the managed adapter runtime.
+# One tested Node stable record for this bundle, CI, and everything the server runs with Node.
 # Dependency maintenance must update it and the checksums below together.
 version="$(tr -d '[:space:]' < "$agent_root/.node-version")"
 arch="${CURRENT_ARCH:-$(uname -m)}"
@@ -23,10 +23,12 @@ fi
 # Test scripts run suites on this same verified Node without building a bundle.
 if [ "${1:-}" = --print-node-bin ]; then printf '%s\n' "$cache/bin"; exit 0; fi
 export PATH="$cache/bin:$PATH"
-# Bootstrap npm only prepares the verified current private tooling. Use that
-# tooling for the locked SDK install as well as the installed Settings updater.
-npm_selection="$(node -e 'console.log(JSON.stringify({prefix:process.argv[1],node:process.argv[2]+"/bin/node",bootstrap:[process.argv[2]+"/bin/node",process.argv[2]+"/lib/node_modules/npm/bin/npm-cli.js"],securityGraph:process.argv[3]+"/harnesses/npm-runtime"}))' "${TMPDIR:-/tmp}/wovenmatter-private-npm" "$cache" "$repo_root")"
-private_npm="$(node "$repo_root/harnesses/prepare-npm.mjs" "$npm_selection")"
+# Bootstrap npm only prepares the verified build npm (scripts/build-npm), which installs
+# every locked package graph the app ships. Neither npm is copied into the app.
+npm_selection="$(node -e 'console.log(JSON.stringify({prefix:process.argv[1],node:process.argv[2]+"/bin/node",bootstrap:[process.argv[2]+"/bin/node",process.argv[2]+"/lib/node_modules/npm/bin/npm-cli.js"]}))' "${TMPDIR:-/tmp}/wovenmatter-private-npm" "$cache")"
+private_npm="$(node "$repo_root/scripts/build-npm/prepare-npm.mjs" "$npm_selection")"
+# prepare-channels.sh and prepare-adapters.sh install their graphs with the same npm.
+if [ "${1:-}" = --print-npm-bin ]; then printf '%s\n' "${private_npm%/npm}"; exit 0; fi
 export PATH="${private_npm%/npm}:$PATH"
 npm_provenance="${private_npm%/bin/npm}/provenance.json"
 tooling_hash="$(shasum -a 256 "$npm_provenance" | cut -d ' ' -f1)"
@@ -50,7 +52,7 @@ fi
 output="${1:-$agent_root}"
 if [ "$output" != "$agent_root" ]; then
   mkdir -p "$output"
-  rsync -a --delete --exclude=/bin --exclude=/lib --exclude=/node_modules --exclude=/test --exclude=/.build --exclude=/.node-version --exclude=.DS_Store "$agent_root/" "$output/"
+  rsync -a --delete --exclude=/bin --exclude=/node_modules --exclude=/test --exclude=/.build --exclude=/.node-version --exclude=.DS_Store "$agent_root/" "$output/"
   cp "$agent_root/.node-version" "$output/.node-version"
 fi
 mkdir -p "$output/node_modules"
@@ -77,11 +79,9 @@ if [ "$output" != "$agent_root" ]; then
   python3 "$repo_root/scripts/prepare-browser.py" "$output" "$node_arch"
 fi
 cp "$cache/LICENSE" "$output/bin/NODE-LICENSE"
-# SDK maintenance runs npm with the signed bundled Node, without relying on a system install.
-mkdir -p "$output/lib/npm"
-rsync -a --delete "${private_npm%/bin/npm}/lib/node_modules/npm/" "$output/lib/npm/"
-# The private copy is owner-only; the bundle's copy is readable like every other file.
-install -m 0644 "$npm_provenance" "$output/lib/npm/woven-provenance.json"
+# No npm ships: nothing on an installed machine installs packages. A build folder an
+# earlier build made can still hold one.
+rm -rf "$output/lib"
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
   timestamp=--timestamp=none
   if [ "${CONFIGURATION:-Debug}" = Release ] && [ "$EXPANDED_CODE_SIGN_IDENTITY" != - ]; then timestamp=--timestamp; fi

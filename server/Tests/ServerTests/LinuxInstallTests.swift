@@ -81,18 +81,19 @@ func aMachineIsReachedByItsRecordedRouteOrItsTailnetName() async throws {
 
 #if os(macOS)
 /// What an install sends (only a Mac installs Linux machines): the server for that architecture and this Mac's
-/// resources without its Node, npm, Chromium, tests or any Claude engine package, while
+/// resources without its Node, Chromium, tests or any build of Claude Code or Codex, while
 /// the packages' own lib and .bin folders stay.
 @Test
 func installSendsTheServerWithThisMacsResources() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-payload-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: folder) }
   let bundle = folder.appendingPathComponent("linux-server"), resources = folder.appendingPathComponent("Resources")
-  let files = ["woven-server", "default-agent/bin/node", "default-agent/bin/browser/chrome-headless-shell", "default-agent/lib/npm/bin/npm-cli.js", "default-agent/test/a.mjs",
+  let files = ["woven-server", "default-agent/bin/node", "default-agent/bin/browser/chrome-headless-shell", "default-agent/test/a.mjs",
                "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js", "default-agent/node_modules/.bin/a",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
                "default-agent/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
-               "channels/src/cli.ts", "channels/test/a.ts", "harnesses/catalog.json"]
+               "channels/src/cli.ts", "channels/test/a.ts", "harnesses/catalog.json", "adapters/test/a.mjs",
+               "adapters/node_modules/@openai/codex/bin/codex.js", "adapters/node_modules/@openai/codex-linux-x64/codex"]
   for file in files {
     let url = (file == "woven-server" ? folder : resources).appendingPathComponent(file)
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -111,7 +112,7 @@ func installSendsTheServerWithThisMacsResources() async throws {
   let sent = Set(listed.output.split(separator: "\n").map(String.init).filter { !$0.hasSuffix("/") })
   #expect(sent == ["woven-server", "default-agent/src/main.mjs", "default-agent/node_modules/a/lib/index.js",
                    "default-agent/node_modules/.bin/a", "default-agent/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
-                   "channels/src/cli.ts", "harnesses/catalog.json"])
+                   "channels/src/cli.ts", "harnesses/catalog.json", "adapters/node_modules/@openai/codex/bin/codex.js"])
 }
 #endif
 
@@ -191,4 +192,67 @@ func theInstallDownloadsChromiumOnlyWhenItsVersionIsMissing() async throws {
   #expect(again.status == 0, "\(again.errors)")
   #expect(downloads().count == 1)
   #expect(FileManager.default.isExecutableFile(atPath: linked.path))
+}
+
+/// A fresh install unpacks Node alone. On a machine an earlier release installed,
+/// its npm goes from the Node in use and an older one, and what someone
+/// installed with that npm stays and still runs.
+@Test
+func theInstallKeepsNodeWithoutItsNPM() async throws {
+  let manager = FileManager.default
+  let folder = manager.temporaryDirectory.appendingPathComponent("woven-node-\(UUID().uuidString)")
+  defer { try? manager.removeItem(at: folder) }
+  let root = folder.appendingPathComponent("root"), stubs = folder.appendingPathComponent("stubs")
+  let archive = folder.appendingPathComponent("node.tar.gz")
+  func write(_ text: String, to url: URL) throws {
+    try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data((text + "\n").utf8).write(to: url)
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+  }
+  func link(_ path: String, to target: String) throws {
+    try manager.createSymbolicLink(atPath: path, withDestinationPath: target)
+  }
+  /// Node as nodejs.org packs it, and as earlier releases unpacked it.
+  func unpack(at node: URL) throws {
+    try write("#!/bin/sh\necho v2", to: node.appendingPathComponent("bin/node"))
+    try write("license", to: node.appendingPathComponent("LICENSE"))
+    try write("npm", to: node.appendingPathComponent("lib/node_modules/npm/bin/npm-cli.js"))
+    try write("tar", to: node.appendingPathComponent("lib/node_modules/npm/node_modules/tar/package.json"))
+    for tool in ["npm", "npx"] { try link(node.appendingPathComponent("bin/\(tool)").path, to: "../lib/node_modules/npm/bin/\(tool)-cli.js") }
+  }
+  let packed = folder.appendingPathComponent("packed/node-v2-linux-x64")
+  try unpack(at: packed)
+  let made = await ChildProcess.run("/usr/bin/env", ["tar", "-czf", archive.path, "-C", packed.deletingLastPathComponent().path, "node-v2-linux-x64"])
+  try #require(made.status == 0)
+  try write("""
+    #!/bin/sh
+    while [ $# -gt 0 ]; do [ "$1" = -o ] && cp '\(archive.path)' "$2"; shift; done
+    """, to: stubs.appendingPathComponent("curl"))
+  try write("#!/bin/sh\necho \"good  $1\"", to: stubs.appendingPathComponent("sha256sum"))
+  let script = "set -eu\nroot=\"\(root.path)\"\n"
+    + LinuxInstall.nodeStep(version: "2", name: "node-v2-linux-x64", sha256: "good", browser: "1") + "\n" + LinuxInstall.nodeCleanup
+  func install() async throws {
+    let result = await ChildProcess.run("/bin/sh", ["-c", script], environment: ["PATH": stubs.path + ":/usr/bin:/bin"])
+    try #require(result.status == 0, "\(result.output)")
+  }
+  func files(_ url: URL) -> Set<String> {
+    Set((manager.enumerator(atPath: url.path)?.compactMap { $0 as? String } ?? []).filter {
+      !((try? manager.attributesOfItem(atPath: url.appendingPathComponent($0).path)[.type] as? FileAttributeType) == .typeDirectory)
+    })
+  }
+  let node = root.appendingPathComponent("node/v2"), older = root.appendingPathComponent("node/v1"), oldest = root.appendingPathComponent("node/v0")
+  try await install()
+  #expect(files(root) == ["node/v2/bin/node", "node/v2/LICENSE"])
+
+  try manager.removeItem(at: root)
+  for each in [node, older, oldest] { try unpack(at: each) }
+  for each in [node, older] {
+    try write("#!/bin/sh\necho own", to: each.appendingPathComponent("lib/node_modules/@vendor/cli/cli"))
+    try link(each.appendingPathComponent("bin/cli").path, to: "../lib/node_modules/@vendor/cli/cli")
+  }
+  try await install()
+  let kept: Set<String> = ["bin/node", "LICENSE", "bin/cli", "lib/node_modules/@vendor/cli/cli"]
+  #expect(files(node) == kept && files(older) == kept)
+  #expect(!manager.fileExists(atPath: oldest.path))
+  #expect(await ChildProcess.run(node.appendingPathComponent("bin/cli").path, []).output == "own\n")
 }

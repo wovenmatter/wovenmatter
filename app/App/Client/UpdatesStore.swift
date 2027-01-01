@@ -93,7 +93,10 @@ final class UpdatesStore {
                 state.updatingApp = store.isUpdatingApp(machine.id)
             }
             let unavailable = store.harnessInventoryUnavailable.contains(machine.id)
-            let harnesses = store.harnesses(on: machine.id).filter { $0.isInstalled || $0.state == .unavailable }
+            // Pi Durable comes with Woven Matter, so it has no update of its own.
+            let harnesses = store.harnesses(on: machine.id).filter {
+                $0.runtimeKind != .defaultAgent && ($0.isInstalled || $0.state == .unavailable)
+            }
             state.hasUpdate = appBehind || (!unavailable && harnesses.contains(where: \.updateAvailable))
             if unavailable && harnesses.isEmpty {
                 state.harnessError = (machine.isThisMachine ? ClientError.notConnected : .machineNotConnected(machine.name))

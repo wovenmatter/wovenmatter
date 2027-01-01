@@ -9,11 +9,12 @@ public struct RuntimeStatus: Codable, Sendable, Hashable {
   public var name: String
   /// Its CLI or SDK is here.
   public var installed: Bool
-  /// Whether its ACP adapter is here; nil for a runtime without one.
+  /// Whether its ACP adapter, which ships with the server, is here; nil for a runtime without one.
   public var adapterInstalled: Bool?
-  /// The installed adapter's version number.
+  /// The adapter's version number.
   public var adapterVersion: String?
-  /// The server is installing its adapter now.
+  /// The server is installing its adapter now. Adapters ship with the server, so this is always
+  /// false; the released apps that read it need it there.
   public var installingAdapter: Bool
   /// The CLI's or SDK's version number, as it reports it.
   public var version: String?
@@ -225,9 +226,10 @@ extension RuntimeKind {
   public var thinkingNeedsModel: Bool { self == .openCode }
 }
 
-/// Installs a runtime, or updates it to the latest release: its CLI with the
-/// vendor's installer or updater, its adapter, or Pi Durable's SDK. Replies
-/// once it is done, with the runtime's status after.
+/// Installs a runtime's CLI with the vendor's installer, or updates it to the
+/// latest release with the vendor's updater. Replies once it is done, with the
+/// runtime's status after. Pi Durable, like the ACP adapters, comes with the
+/// server and is refused.
 public struct InstallRuntime: Request {
   public static let method = "runtimes.install"
   public typealias Reply = RuntimeStatus
