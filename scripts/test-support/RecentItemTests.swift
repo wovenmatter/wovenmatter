@@ -1,7 +1,7 @@
 import Foundation
 import WovenProtocol
 
-/// What the sidebar's Recents lists: channel chats take their place among the chats and notes.
+/// What the sidebar's Recents lists: channel chats take their place among the chats, notes and apps.
 @main
 struct RecentItemTests {
     static func main() {
@@ -22,8 +22,8 @@ struct RecentItemTests {
             WorkspaceNoteRecord(id: id, title: id, kind: .note, pinOrder: 0, updatedAt: at(minute))
         }
         func recents(_ chats: [WorkspaceConversationRecord], _ channelChats: [ChannelChatSummary],
-                     _ notes: [WorkspaceNoteRecord] = [], limit: Int = 50) -> [String] {
-            RecentItem.newest(conversations: chats, channelChats: channelChats, notes: notes, limit: limit).map(\.id)
+                     _ notes: [WorkspaceNoteRecord] = [], apps: [WorkspaceNoteRecord] = [], limit: Int = 50) -> [String] {
+            RecentItem.newest(conversations: chats, channelChats: channelChats, notes: notes, apps: apps, limit: limit).map(\.id)
         }
 
         // Newest first across all of them, a main chat and its threads each by their own last message.
@@ -33,6 +33,11 @@ struct RecentItemTests {
         precondition(recents([chat("quiet", 9, quiet: true), chat("a", 5), chat("b", 1)],
                              [channelChat("empty", 8, hasMessages: false), channelChat("main", 4)], limit: 2)
             == ["conversation:a", "channel:main"])
+        // Apps share the limit, by last edit or creation if never edited, regardless of pin order.
+        let edited = WorkspaceNoteRecord(id: "edited", title: "", kind: .html, pinOrder: 0, createdAt: at(1), updatedAt: at(5))
+        let created = WorkspaceNoteRecord(id: "created", title: "", kind: .html, pinOrder: 1, createdAt: at(3))
+        precondition(recents([chat("a", 4)], [channelChat("main", 1)], [note("n", 2)], apps: [created, edited], limit: 4)
+            == ["note:edited", "conversation:a", "note:created", "note:n"])
         // A settled channel chat stays, as a settled chat does.
         precondition(recents([], [channelChat("main", 1, settled: true)]) == ["channel:main"])
 

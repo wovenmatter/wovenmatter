@@ -27,7 +27,7 @@ don't show thinking or tool calls.
 Right-click one in the sidebar:
 
 - **Pin / Unpin**, **Rename** and **Move to project** (a project, or **None**),
-  on a project's page and, for a note, in Recents.
+  on a project's page and in Recents.
 - **Export note** saves a note as Markdown; **Export app** saves an app as its
   HTML.
 - **Export document** saves the complete document as JSON.

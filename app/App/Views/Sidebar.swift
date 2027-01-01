@@ -771,7 +771,7 @@ struct SidebarNavigationPage: View {
                             recentChannelRow(chat, channel: channelsByID[chat.target.channelID])
                         case .note(let note):
                             RailRow(
-                                icon: .fileText,
+                                icon: note.kind == .html ? .panelTop : .fileText,
                                 title: note.displayTitle,
                                 hoverID: "recent-note:\(note.id)",
                                 details: .document(DocumentHoverDetails(document: note, projects: projects)),
@@ -858,7 +858,8 @@ struct SidebarNavigationPage: View {
     }
 
     private var recentItems: [RecentItem] {
-        RecentItem.newest(conversations: conversations, channelChats: model.channels.chatSummaries, notes: notes)
+        RecentItem.newest(conversations: conversations, channelChats: model.channels.chatSummaries,
+                          notes: notes, apps: apps)
     }
 }
 

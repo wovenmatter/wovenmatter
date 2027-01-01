@@ -79,11 +79,11 @@ struct HomePlaces {
         return counts
     }
 
-    /// The newest chats, channel chats and notes across every project, as the Mac's Recents shows them.
+    /// The newest chats, channel chats, notes and apps across every project, as the Mac's Recents shows them.
     var recents: [HomeRecentItem] {
         let items = overview.conversations.filter { !$0.isArchived && $0.hasMessages }.map(HomeRecentItem.chat)
             + app.channels.chatSummaries.filter(\.hasMessages).map(HomeRecentItem.channel)
-            + overview.notes.filter { $0.kind == .note }.map(HomeRecentItem.artifact)
+            + overview.notes.map(HomeRecentItem.artifact)
         return Array(items.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(14))
     }
 }

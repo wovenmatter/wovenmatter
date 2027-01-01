@@ -1,18 +1,18 @@
 import Foundation
 
-/// One row of the sidebar's Recents: a chat, a channel's main chat or thread, or a note.
+/// One row of the sidebar's Recents: a chat, a channel's main chat or thread, a note or an app.
 enum RecentItem: Identifiable {
     case conversation(WorkspaceConversationRecord)
     case channel(ChannelChatSummary)
     case note(WorkspaceNoteRecord)
 
-    /// The newest chats, channel chats and notes. Quiet subagents and channel chats with no
+    /// The newest chats, channel chats, notes and apps. Quiet subagents and channel chats with no
     /// message yet, as chats with none, are left out before the limit counts.
     static func newest(conversations: [WorkspaceConversationRecord], channelChats: [ChannelChatSummary],
-                       notes: [WorkspaceNoteRecord], limit: Int = 50) -> [RecentItem] {
+                       notes: [WorkspaceNoteRecord], apps: [WorkspaceNoteRecord], limit: Int = 50) -> [RecentItem] {
         let items = conversations.filter { !$0.isQuiet }.map(RecentItem.conversation)
             + channelChats.filter(\.hasMessages).map(RecentItem.channel)
-            + notes.map(RecentItem.note)
+            + (notes + apps).map(RecentItem.note)
         return Array(items.sorted { $0.ranksBefore($1) }.prefix(limit))
     }
 
