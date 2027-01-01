@@ -101,9 +101,11 @@ export async function startRuntime(
         accountNotes: (await registry.note(ACCOUNT_NOTE))?.text,
       }));
       carrySettings = start.carry;
-      return new SettingsStore(start.settings, async (value) => {
-        await host.call("settings.write", { settings: value });
-      });
+      return new SettingsStore(
+        start.settings,
+        async (value, replacing) => (await host.call("settings.write", { settings: value, replacing })).settings,
+        config.settings,
+      );
     })());
   const runs = new ChannelRuns({
     notify: (run) => server?.broadcast({ type: "runs.changed", ...run }),
@@ -217,7 +219,10 @@ export async function startRuntime(
       }
     }
     const profiles = new ProfileStore(profileSet, {
-      persist: (set) => settings.update((current) => ({ ...current, ...profilesToRaw(set) })).then(() => {}),
+      persist: async (change) =>
+        normalizeProfiles(
+          await settings.update((current) => ({ ...current, ...profilesToRaw(change(normalizeProfiles(current))) })),
+        ),
       checkModel: (ref) => settingsService?.checkModel(ref),
       speeds: (ref) => speeds.known(ref),
     });
@@ -372,7 +377,8 @@ export async function startRuntime(
     settings.onReplace(async (next, previous) => {
       const profilesBefore = JSON.stringify(profilesToRaw(normalizeProfiles(previous)));
       if (JSON.stringify(profilesToRaw(normalizeProfiles(next))) !== profilesBefore) {
-        profiles.replace(normalizeProfiles(next));
+        // As they are when it is its turn: an edit made here meanwhile is among them.
+        void profiles.replace(() => normalizeProfiles(settings.current));
       }
       if (next.userName !== previous.userName) server?.broadcast({ type: "user.changed" });
       server?.channelsChanged();
@@ -448,7 +454,8 @@ export async function startRuntime(
     const carry = () => {
       carrying ??= (async () => {
         if (carrySettings) {
-          await host.call("settings.write", { settings: settings.current });
+          // Nothing to change: saved as they are, unless the library has some by now, which then apply here.
+          await settings.update((current) => current);
           carrySettings = false;
         }
         const layout = await registry.carriedLayout();

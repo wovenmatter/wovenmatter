@@ -187,6 +187,10 @@ struct ChannelConversationState: Equatable, Sendable {
         var attachments: [AgentMessageAttachmentDraft] = []
         /// The same as its entry will have them, once they are on the channel's machine.
         var files: [Attachment]?
+        /// The newest entry as it was first sent: its own comes after.
+        var after = 0
+        /// The channel answered that it has it: queued behind the running reply, or an entry already.
+        var isTaken = false
     }
 
     var entries: [ChannelDisplayEntry] = []
@@ -201,6 +205,8 @@ struct ChannelConversationState: Equatable, Sendable {
     var goal: String?
     /// Sent messages not yet recorded as entries, queued behind a running reply.
     var pending: [Pending] = []
+    /// The names of every message queued there, as the runtime last said; nil when it has not.
+    var waiting: Set<String>?
 }
 
 extension ChannelReplyIssue {
@@ -248,15 +254,18 @@ extension ChannelDisplayEntry {
         sender = from
     }
 
+    /// The runtime's entry a saved item is of.
+    static func entryKey(_ item: SessionItem) -> String {
+        let suffix = item.id.split(separator: ":").last ?? ""
+        return String(suffix.prefix { $0 != "." })
+    }
+
     /// A saved conversation's messages: what was said, a failure on the reply it ended, and a stop.
     static func saved(_ items: [SessionItem], conversationID: Int, continuing toolEntry: inout String?) -> [ChannelDisplayEntry] {
         // The mirror splits one durable entry into …:12, …:12.1, …:12.2, etc. Only
         // words from the same entry as a call are notes. Remember the boundary key
         // between pages, never the tool's arguments, output or thinking.
-        func key(_ item: SessionItem) -> String {
-            let suffix = item.id.split(separator: ":").last ?? ""
-            return String(suffix.prefix { $0 != "." })
-        }
+        let key = entryKey
         var rounds = Set<String>()
         if let toolEntry { rounds.insert(toolEntry) }
         for item in items {
@@ -377,7 +386,31 @@ extension ChannelConversationState {
         streaming = snapshot.streaming
         plan = snapshot.plan ?? []
         let recorded = Set(snapshot.entries.compactMap(\.clientId))
-        self.pending = pending.filter { !recorded.contains($0.id) }
+        waiting = snapshot.waiting.map(Set.init)
+        // One the channel took that is not queued any more came before this page, or a stop withdrew it.
+        self.pending = pending.filter { !recorded.contains($0.id) && (!$0.isTaken || waiting?.contains($0.id) != false) }
+    }
+
+    /// The saved conversation, while its machine is away. A message still on its way may yet arrive.
+    init(saved items: [SessionItem], conversationID: Int, pending: [Pending], continuing toolEntry: inout String?) {
+        self.init()
+        entries = ChannelDisplayEntry.saved(items, conversationID: conversationID, continuing: &toolEntry)
+        // A saved item does not carry the app's name for it: it is the person's, newer and says the same.
+        var said = items.filter { $0.author == nil }
+        self.pending = pending.filter { message in
+            let found = said.firstIndex { item in
+                guard case .userMessage(let text, let files, _) = item.content, let entry = Int(ChannelDisplayEntry.entryKey(item)) else { return false }
+                return entry > message.after && text == message.text && files == message.files ?? []
+            }
+            if let found { said.remove(at: found) }
+            return found == nil
+        }
+    }
+
+    /// The channel answered that it has the message `id`. One it had before (`again`) that is not queued is an entry already.
+    mutating func took(_ id: String, again: Bool) {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        if again, waiting?.contains(id) != true { pending.remove(at: index) } else { pending[index].isTaken = true }
     }
 
     mutating func apply(_ event: ChannelsWire.StreamEvent) {
@@ -400,6 +433,10 @@ extension ChannelConversationState {
             plan = entries
         case .goal(let goal):
             self.goal = goal
+        case .waiting(let ids):
+            // Out of the queue with no entry: a stop, on whichever device, withdrew it.
+            pending.removeAll { waiting?.contains($0.id) == true && !ids.contains($0.id) }
+            waiting = Set(ids)
         case .error:
             break
         }

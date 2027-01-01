@@ -668,7 +668,7 @@ private struct ChannelConversationPane: View {
                 ForEach(state.pending) { item in
                     ChannelPendingMessage(message: item)
                 }
-                if !state.pending.isEmpty && !state.running && state.streaming == nil {
+                if !state.pending.isEmpty && !state.running && state.streaming == nil && channels.isLive(key.channelID) {
                     ChannelPendingWork()
                 }
             }
@@ -875,23 +875,11 @@ private struct ChannelConversationPane: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = ConversationCitation.message(draft.text, citing: draft.citations).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !draft.message.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the server refuses it.
         channels.drafts[key] = ChannelDraftStore.Draft()
-        let drafts = channels.drafts
-        let key = key
-        Task {
-            let sent = await controller.send(text: text, attachments: draft.attachments, context: context?.promptContext)
-            if !sent {
-                var restored = drafts[key]
-                restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
-                restored.attachments = draft.attachments + restored.attachments
-                restored.citations = draft.citations + restored.citations
-                drafts[key] = restored
-            }
-        }
+        Task { await controller.send(draft, context: context?.promptContext) }
     }
 
     private func stop() {

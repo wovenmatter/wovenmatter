@@ -126,8 +126,9 @@ struct ChannelsHostInterface: Sendable {
       guard let settings = params["settings"], settings.objectValue != nil else {
         throw RuntimeError.failed("settings.write needs the settings.")
       }
-      _ = try await library.setSetting(channelsSettingsSetting, to: settings)
-      return .object([:])
+      // Only over what the runtime made its change on: else it makes it again on what is stored now.
+      let stored = try await library.setSetting(channelsSettingsSetting, to: settings, replacing: params["replacing"] ?? .null)
+      return .object(["settings": stored.value])
     case "layout.carry":
       // An earlier release's groups and order, unless the library has a layout already.
       if try await library.setting(channelsLayoutSetting) == nil {

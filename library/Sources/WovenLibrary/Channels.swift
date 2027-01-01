@@ -141,17 +141,18 @@ extension Library {
     }
   }
 
-  /// Channel `channelID`'s thread `conversationID` was deleted.
+  /// Channel `channelID`'s thread `conversationID` was deleted, alone or with its channel.
   public func isDeletedChannelThread(_ channelID: String, _ conversationID: Int) async throws -> Bool {
     try await read { db in
-      try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id = ?",
-                    [.text(Self.deletedThreadID(channelID, conversationID))]).isEmpty
+      try !db.query("SELECT 1 FROM deleted_channel_threads WHERE id IN (?, ?)",
+                    [.text(Self.deletedThreadID(channelID, conversationID)), .text(channelID)]).isEmpty
     }
   }
 
   static func deletedThreadID(_ channelID: String, _ conversationID: Int) -> String { "\(channelID):\(conversationID)" }
 
-  /// When each deleted thread this library knows of was deleted (milliseconds), by `deletedThreadID`.
+  /// When each deleted thread this library knows of was deleted (milliseconds), by `deletedThreadID`,
+  /// and each channel deleted for good, by its id.
   static func deletedThreadTimes(_ db: Connection) throws -> [String: Int64] {
     Dictionary(try db.query("SELECT id, deleted_at FROM deleted_channel_threads").compactMap { row in
       row.text("id").map { ($0, row.integer("deleted_at") ?? 0) }
@@ -209,12 +210,17 @@ extension Library {
   }
 
   /// A channel purged in the runtime: its chats (with their items), its row,
-  /// its icon and its checkpoint go, in every library.
+  /// its icon and its checkpoint go, in every library. This machine's own is recorded as deleted for
+  /// good, so a chat of it that another machine still holds never comes back. One this library knows
+  /// of no machine for is not: a move can leave chats of a channel that lives on elsewhere.
   public func purgeChannel(_ channelID: String) async throws {
+    let machineID = machineID
     try await write { writer in
+      let owned = try writer.row("channels", channelID).map { !$0.bool("deleted") && $0.text("machine_id") == machineID } ?? false
       let sessions = try writer.db.query("SELECT session_id FROM channel_chats WHERE channel_id = ? AND deleted = 0", [.text(channelID)])
         .compactMap { $0.text("session_id") }
       for session in sessions { try writer.deleteSessionTree(session) }
+      if owned { try writer.recordDeletedChannel(channelID) }
       if try writer.row("channels", channelID) != nil { try writer.delete("channels", id: channelID) }
       if try writer.row("settings", channelIconSetting(channelID)) != nil {
         _ = try writer.put("settings", id: channelIconSetting(channelID), ["value": .text("null")])

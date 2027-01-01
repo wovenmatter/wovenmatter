@@ -134,9 +134,9 @@ export function inputAttachments(entry: EntryRecord): FileAttachment[] {
 }
 
 /** The name the app that sent a chat message gave it, as its entry records it (`Channel.send`). */
-function inputClientId(entry: EntryRecord): string | undefined {
-  const data = entry.data;
-  if (entry.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return undefined;
+export function inputClientId(entry: { readonly kind?: unknown; readonly data?: unknown } | undefined): string | undefined {
+  const data = entry?.data as { readonly clientId?: unknown } | undefined;
+  if (entry?.kind !== "channel.input" || !data || typeof data !== "object" || Array.isArray(data)) return undefined;
   return typeof data.clientId === "string" ? data.clientId : undefined;
 }
 

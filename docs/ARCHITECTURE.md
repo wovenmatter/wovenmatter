@@ -1675,7 +1675,11 @@ keeps it for all its channels.
 - What every channel shares is the library's, not a machine's: the runtime's
   settings (model profiles, models, memory extraction), the person's name and
   account notes are the synced setting `channels.settings`, which the runtimes
-  write. Profiles and the name apply at once; the rest at a runtime's next
+  write. A runtime saves a change only over the value it was made on
+  (`replacing` of `settings.write`): when the library has a newer one, the
+  change is made again on that. It is one synced setting, so of changes made on
+  machines that have not synced, all of the later save stays and the earlier
+  one is lost, also where they touch different profiles. Profiles and the name apply at once; the rest at a runtime's next
   start or a channel's next open. A profile's speed is kept as the person set
   it on every machine, and each runtime applies it where its own machine's
   sign-in offers it, read as Pi Durable's chats read it: to the main model or
@@ -1757,7 +1761,13 @@ keeps it for all its channels.
   deletion of its thread, also drops a message whose files are still being read.
 - The app gives each message it sends an id (`clientId` of `message.send`), which the
   message's entry carries. It shows the message faded, with its files, until that entry comes:
-  while the channel works, once its running tools finish.
+  while the channel works, once its running tools finish. The runtime names the messages
+  queued behind the running turn (`waiting`, as the chat is opened and whenever they change),
+  so one that came too long ago to be on the page is not left faded, and one a stop on any
+  device withdrew goes. While the channel's machine is away it stays, unless the saved chat has it.
+- A message whose answer was lost goes back to the composer. Sent again unchanged it keeps its
+  id, and the runtime, which finds it by that id in the channel's own tables, adds it once. When the
+  app hears before then that the channel has it, it leaves the composer.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever
@@ -1846,7 +1856,10 @@ keeps it for all its channels.
   the thread: those it has go, and one that comes later, from the runtime, a move
   or another machine, is not saved. A channel chat's session id ends with its
   channel and conversation, so this needs no other row and the order does not
-  matter. Purging the channel keeps the record; the runtime first saves what the
+  matter. Purging the channel keeps the record and adds one for the whole channel, under its
+  id alone, which does the same for its main chat and every thread, so a chat only a machine that was
+  away still holds does not return. Only the machine that runs the channel makes it, never a move or
+  the Trash. The runtime first saves what the
   library lacks, and refuses the purge when it cannot or when the channel's
   deletions changed meanwhile. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that

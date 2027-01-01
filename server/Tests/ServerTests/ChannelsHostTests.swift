@@ -891,11 +891,15 @@ func theChannelsShareTheirSettingsAndLayoutThroughTheLibrary() async throws {
 
   // A runtime saves a change; the library holds it, and each runtime is told.
   let settings = json(#"{"userName": "Sam", "accountNotes": "", "profiles": {}}"#)
-  _ = try await runtimeA.host("settings.write", .object(["settings": settings]))
+  _ = try await runtimeA.host("settings.write", .object(["settings": settings, "replacing": .null]))
   #expect(try await onA.call(ListSettings()).first { $0.key == channelsSettingsSetting }?.value == settings)
   while !runtimeA.received.contains(where: { $0["type"]?.string == "settings.changed" && $0["settings"] == settings }) {
     try await Task.sleep(for: .milliseconds(10))
   }
+  // One made on settings another machine has changed since is not saved: the runtime gets those instead.
+  let late = try await runtimeA.host("settings.write", .object(["settings": json(#"{"userName": "Max"}"#), "replacing": .null]))
+  #expect(late["settings"] == settings)
+  #expect(try await onA.call(ListSettings()).first { $0.key == channelsSettingsSetting }?.value == settings)
   // An earlier release's groups and order are kept once, unless the library has a layout.
   let carried = json(#"{"groups": [{"id": "g1", "name": "Work"}], "order": ["b1"], "groupOf": {"b1": "g1"}}"#)
   _ = try await runtimeA.host("layout.carry", carried)

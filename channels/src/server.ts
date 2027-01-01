@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type Conversation, ConversationBusy, type ConversationView, type ConversationWatch, type EntryRecord,
-  type LiveState,
+  type InboxState, type LiveState,
 } from "@earendil-works/pi-durable";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { messageFiles } from "./attachments.ts";
@@ -35,7 +35,7 @@ import {
 import type { SettingsService } from "./settings/service.ts";
 import type { SettingsStore } from "./settings/store.ts";
 import type { ChannelRecord, ThreadRecord } from "./storage/registry.ts";
-import { assistantText, type DisplayEntry, displayEntry, type MessageSender } from "./transcript.ts";
+import { assistantText, type DisplayEntry, displayEntry, inputClientId, type MessageSender } from "./transcript.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const HISTORY_LIMIT = 200;
@@ -173,6 +173,12 @@ async function runningPlan(
   return undefined;
 }
 
+/** The app's names of the messages queued behind the running reply, among a conversation's documents. */
+function waitingMessages(docs: ConversationView["docs"]): string[] {
+  const items = (docs["pi.inbox"] as InboxState | undefined)?.items ?? [];
+  return items.flatMap((item) => inputClientId(item.entry) ?? []);
+}
+
 /** Translate conversation revisions into the existing client protocol. */
 export function streamEvents(
   previous: Pick<ConversationView, "entries" | "docs">,
@@ -196,6 +202,9 @@ export function streamEvents(
   if (live?.run && plan) out.push({ kind: "plan", plan });
   const goal = goalText(current.docs);
   if (goal !== goalText(previous.docs)) out.push({ kind: "goal", ...(goal ? { goal } : {}) });
+  // After the entries: one that left the queue for the chat has come by now.
+  const waiting = waitingMessages(current.docs);
+  if (JSON.stringify(waiting) !== JSON.stringify(waitingMessages(previous.docs))) out.push({ kind: "waiting", waiting });
   const finishedAssistant = out.some(
     (event) => event.kind === "entry" && event.entry.role === "assistant",
   );
@@ -770,6 +779,7 @@ class Connection {
       ...(streaming ? { streaming } : {}),
       ...(plan?.length ? { plan } : {}),
       ...(goal ? { goal } : {}),
+      waiting: waitingMessages(stream.value.docs),
     };
   }
 }

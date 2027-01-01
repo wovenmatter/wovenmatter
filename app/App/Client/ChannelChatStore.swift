@@ -129,8 +129,9 @@ final class ChannelChatStore {
                     guard let self else { return }
                     loading = false
                     if failure.code == .notFound, viewedID != nil {
-                        // Its thread was deleted: nothing runs, and no error shows until the list closes the page.
+                        // Its thread was deleted: nothing runs or comes, and no error shows until the list closes the page.
                         state.apply(.run(started: false))
+                        state.pending.removeAll(where: \.isTaken)
                     } else {
                         error = failure.message
                     }
@@ -169,6 +170,7 @@ final class ChannelChatStore {
             viewedID = snapshot.conversationId
             mainID = snapshot.mainConversationId
             state = ChannelConversationState(snapshot: snapshot, pending: state.pending)
+            noticeArrival(among: snapshot.entries.compactMap(\.clientId) + (snapshot.waiting ?? []))
             isLive = true
             loading = false
             error = nil
@@ -188,6 +190,8 @@ final class ChannelChatStore {
                   channelID == key.channelID, conversationID == viewedID else { return }
             state.apply(event)
             switch event {
+            case .entry(let entry) where entry.clientId != nil: noticeArrival(among: [entry.clientId].compactMap(\.self))
+            case .waiting(let ids): noticeArrival(among: ids)
             case .error(let message): error = message
             // A retry that got through: its notice has nothing left to say.
             case .entry(let entry) where entry.role == "assistant": error = nil
@@ -200,6 +204,16 @@ final class ChannelChatStore {
         }
     }
 
+    /// A message whose reply was lost, put back in the composer, did reach the channel: it leaves the
+    /// composer, unless the person changed it, and waits in the chat while it is queued.
+    private func noticeArrival(among ids: [String]) {
+        guard var message = channels?.drafts.arrived(among: ids, in: key) else { return }
+        error = nil
+        guard state.waiting?.contains(message.id) == true else { return }
+        message.isTaken = true
+        state.pending.append(message)
+    }
+
     /// The conversation as the library holds it; sending stays off.
     private func loadSaved() async {
         guard let channels, let server = channels.library else { return }
@@ -208,7 +222,9 @@ final class ChannelChatStore {
         origin = nil
         guard let chat = channels.savedChat(channelID: key.channelID, conversationID: key.conversationID) else {
             viewedID = key.conversationID ?? mainID
+            let pending = state.pending
             state = ChannelConversationState()
+            state.pending = pending
             loading = false
             return
         }
@@ -216,8 +232,8 @@ final class ChannelChatStore {
             let items = try await server.call(SessionItems(sessionID: chat.session.id, beforeSequence: .max, limit: Self.savedPage))
             guard !Task.isCancelled else { return }
             viewedID = chat.conversationID
-            state = ChannelConversationState()
-            state.entries = ChannelDisplayEntry.saved(items, conversationID: chat.conversationID, continuing: &savedToolEntry)
+            state = ChannelConversationState(saved: items, conversationID: chat.conversationID, pending: state.pending,
+                                             continuing: &savedToolEntry)
             if let oldest = items.first?.sequence, oldest > 1 {
                 earlier = .saved(sessionID: chat.session.id, before: oldest)
             }
@@ -284,9 +300,21 @@ final class ChannelChatStore {
     /// The most the channels runtime takes as one message's text.
     private static let maximumCharacters = 100_000
 
-    /// Reports whether the server took the message, so the composer keeps it otherwise.
-    func send(text: String, attachments: [AgentMessageAttachmentDraft] = [], context: String?) async -> Bool {
+    /// Sends what the composer held. It is put back there, before anything typed since, when the channel
+    /// did not take it, or when its answer was lost.
+    func send(_ draft: ChannelDraftStore.Draft, context: String?) async {
+        let text = draft.message, attachments = draft.attachments
+        let drafts = channels?.drafts
+        // The same draft as one whose answer was lost goes by the same name: the channel adds it once.
+        let message = drafts?.unanswered(text, attachments, in: key)
+            ?? .init(id: UUID().uuidString.lowercased(), text: text, attachments: attachments, after: state.entries.map(\.id).max() ?? 0)
+        if await !deliver(message, context: context) { drafts?.putBack(draft, unanswered: message, in: key) }
+    }
+
+    /// Reports whether the channel has the message.
+    private func deliver(_ message: ChannelConversationState.Pending, context: String?) async -> Bool {
         guard isReady, let viewedID, let channels else { return false }
+        let pendingID = message.id, text = message.text, attachments = message.attachments
         if text.count > Self.maximumCharacters {
             error = "A message can have at most \(Self.maximumCharacters.formatted()) characters."
             return false
@@ -307,8 +335,7 @@ final class ChannelChatStore {
         sending = true
         defer { sending = false }
         error = nil
-        let pendingID = UUID().uuidString.lowercased()
-        state.pending.append(.init(id: pendingID, text: text, attachments: attachments))
+        state.pending.append(message)
         var fields: [String: JSONValue] = ["channelId": .string(key.channelID), "conversationId": .integer(Int64(viewedID)),
                                            "text": .string(text), "clientId": .string(pendingID)]
         if let context, !context.isEmpty { fields["context"] = .string(context) }
@@ -321,11 +348,19 @@ final class ChannelChatStore {
                     fields["attachments"] = try JSONValue(encoding: files)
                     if let index = state.pending.firstIndex(where: { $0.id == pendingID }) { state.pending[index].files = files }
                 }
-                _ = try await channels.call("message.send", fields)
+                let reply = try await channels.call("message.send", fields)
+                state.took(pendingID, again: reply["duplicate"] == .bool(true))
                 return true
             }
         } catch {
-            if stops == self.stops { self.error = error.localizedDescription }
+            if stops == self.stops {
+                // Only the answer was lost: it came, or it waits there.
+                if state.waiting?.contains(pendingID) == true || !state.pending.contains(where: { $0.id == pendingID }) {
+                    state.took(pendingID, again: false)
+                    return true
+                }
+                self.error = error.localizedDescription
+            }
         }
         state.pending.removeAll { $0.id == pendingID }
         return false
@@ -394,6 +429,14 @@ final class ChannelDraftStore {
         /// Text cited from the channel's replies, sent as quotes before the message.
         var citations: [ConversationCitation] = []
         #endif
+
+        /// The text it is sent as.
+        var message: String {
+            #if os(macOS)
+            let text = ConversationCitation.message(text, citing: citations)
+            #endif
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
     /// Without the machine: a draft goes along when its channel moves to another.
     private struct Place: Hashable {
@@ -406,9 +449,37 @@ final class ChannelDraftStore {
         }
     }
     private var drafts: [Place: Draft] = [:]
+    /// The message last put back in each composer: whether the channel has it is not known.
+    @ObservationIgnored private var unanswered: [Place: ChannelConversationState.Pending] = [:]
 
     subscript(key: ChannelConversationKey) -> Draft {
         get { drafts[Place(key)] ?? Draft() }
         set { drafts[Place(key)] = newValue == Draft() ? nil : newValue }
+    }
+
+    /// The message put back last, when this is the same one, unchanged. Whatever is sent now takes its place.
+    func unanswered(_ text: String, _ attachments: [AgentMessageAttachmentDraft], in key: ChannelConversationKey) -> ChannelConversationState.Pending? {
+        guard let message = unanswered.removeValue(forKey: Place(key)), message.text == text, message.attachments == attachments else { return nil }
+        return message
+    }
+
+    func putBack(_ draft: Draft, unanswered message: ChannelConversationState.Pending, in key: ChannelConversationKey) {
+        var restored = self[key]
+        restored.text = [draft.text, restored.text].filter { !$0.isEmpty }.joined(separator: "\n")
+        restored.attachments = draft.attachments + restored.attachments
+        #if os(macOS)
+        restored.citations = draft.citations + restored.citations
+        #endif
+        self[key] = restored
+        unanswered[Place(key)] = message
+    }
+
+    /// The message put back last, when it is one of `ids`, which the channel has. It leaves the composer, unless it was changed.
+    func arrived(among ids: [String], in key: ChannelConversationKey) -> ChannelConversationState.Pending? {
+        guard let message = unanswered[Place(key)], ids.contains(message.id) else { return nil }
+        unanswered[Place(key)] = nil
+        let draft = self[key]
+        if draft.message == message.text, draft.attachments == message.attachments { self[key] = Draft() }
+        return message
     }
 }

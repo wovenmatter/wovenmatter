@@ -45,12 +45,12 @@ export type ProfileInput = {
   readonly pool?: readonly { model: string; useFor?: string }[];
 };
 
-/** What `ProfileStore` persists: the new set, and the set it replaces (only the change is written). */
-export type ProfileWrite = ProfileSet & { readonly previous?: ProfileSet };
-
 export type ProfileStoreOptions = {
-  /** Writes the profiles to the shared settings; omitted (tests): memory only. */
-  readonly persist?: (set: ProfileWrite) => Promise<void>;
+  /**
+   * Makes `change` on the newest profiles in the shared settings, saves the result and returns it;
+   * omitted (tests): memory only. It may call `change` more than once.
+   */
+  readonly persist?: (change: (set: ProfileSet) => ProfileSet) => Promise<ProfileSet>;
   /** Throws for a model this server does not know (Settings' model check). */
   readonly checkModel?: (ref: string) => void;
   /** The speeds a model offers on this machine's sign-in; undefined: not known yet. */
@@ -247,19 +247,19 @@ export class ProfileStore {
   }
 
   /** The shared settings changed on another machine: take its profiles, without writing them back. */
-  replace(set: ProfileSet): Promise<void> {
-    return this.#change(() => ({ next: set, result: undefined }), false);
+  replace(read: () => ProfileSet): Promise<void> {
+    return this.#change(() => ({ next: read(), result: undefined }), false);
   }
 
   /** Serialize changes: compute, persist, swap, notify. */
   #change<T>(compute: (set: ProfileSet) => { next: ProfileSet; result: T }, persist = true): Promise<T> {
     const run = this.#queue.then(async () => {
       const previous = this.#set;
-      const { next, result } = compute(previous);
-      if (persist) await this.#options.persist?.({ ...next, previous });
-      this.#set = next;
+      let made: { next: ProfileSet; result: T } | undefined;
+      const change = (set: ProfileSet) => (made = compute(set)).next;
+      this.#set = persist && this.#options.persist ? await this.#options.persist(change) : change(previous);
       for (const listener of this.#listeners) await listener(previous);
-      return result;
+      return made!.result;
     });
     this.#queue = run.catch(() => {});
     return run;

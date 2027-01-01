@@ -350,6 +350,49 @@ describe("a channel's turns in the library", () => {
     expect(names([...live.values()])).toEqual(names(entries));
   });
 
+  it("adds a message its app sends again once, and again when a stop withdrew it", async () => {
+    const { id: channelId } = await start();
+    const open = () => server.request<ConversationSnapshot>("conversation.open", { channelId });
+    const send = (text: string, clientId: string) => server.request("message.send", { channelId, text, clientId });
+    const tool = server.handlers["tools.call"]!;
+    const gate = Promise.withResolvers<void>();
+    server.handlers["tools.call"] = async (params) => {
+      await gate.promise;
+      return tool(params);
+    };
+    const waiting = () => server.messages.flatMap((message) =>
+      message.type === "event" && message.event.kind === "waiting" ? [message.event.waiting] : []);
+    await open();
+    try {
+      await send("look it up", "a");
+      await server.until(() => server.calls("tools.call").length > 0);
+      // Already said, and then one that waits for the running tool.
+      expect(await send("look it up", "a")).toMatchObject({ duplicate: true });
+      await send("again", "b");
+      expect(await send("again", "b")).toMatchObject({ duplicate: true });
+      // The same words on purpose.
+      await send("again", "c");
+      await server.until(() => waiting().at(-1)?.length === 2);
+      expect(waiting().at(-1)).toEqual(["b", "c"]);
+      expect((await open()).waiting).toEqual(["b", "c"]);
+      // Another device stops the reply: neither will come, and everyone who has the chat open hears of it.
+      const stopped = server.request("conversation.abort", { channelId });
+      await server.until(() => waiting().at(-1)?.length === 0);
+      gate.resolve();
+      await stopped;
+    } finally {
+      gate.resolve();
+    }
+    // Sent again after all, it is there once.
+    await send("again", "b");
+    expect(await send("again", "b")).toMatchObject({ duplicate: true });
+    await server.until(() => library.items(channelId).some((item) => item.text === "ok"));
+    const { entries, waiting: left } = await open();
+    expect(entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.clientId]))
+      .toEqual([["look it up", "a"], ["again", "b"]]);
+    expect(left).toEqual([]);
+  });
+
   it.each([true, false])("distinguishes a steer from a fresh request after a tool (stop first: %s)", async (stop) => {
     const { id: channelId } = await start();
     const channel = await app.manager.get(channelId);

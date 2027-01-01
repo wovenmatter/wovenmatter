@@ -121,7 +121,7 @@ struct ChannelChatView: View {
                     .id(turn.id)
                 }
                 ForEach(state.pending) { item in ChannelPendingRow(message: item) }
-                if !state.pending.isEmpty && !state.running && state.streaming == nil {
+                if !state.pending.isEmpty && !state.running && state.streaming == nil && channels.isLive(key.channelID) {
                     ChannelPendingWork()
                 }
             }
@@ -186,22 +186,12 @@ struct ChannelChatView: View {
 
     private func send() {
         let draft = channels.drafts[key]
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
+        guard !draft.message.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
         following = true
         // Cleared on the way out so typing keeps working; put back if the channel refuses it.
         channels.drafts[key] = ChannelDraftStore.Draft()
-        let drafts = channels.drafts
-        let key = key
         let controller = controller
-        Task {
-            if !(await controller.send(text: text, attachments: draft.attachments, context: nil)) {
-                var restored = drafts[key]
-                restored.text = restored.text.isEmpty ? draft.text : draft.text + "\n" + restored.text
-                restored.attachments = draft.attachments + restored.attachments
-                drafts[key] = restored
-            }
-        }
+        Task { await controller.send(draft, context: nil) }
     }
 
     private func startThread(from entry: ChannelDisplayEntry) {
