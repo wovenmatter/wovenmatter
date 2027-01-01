@@ -31,6 +31,10 @@ public enum SocketFolder {
     return parent.appendingPathComponent(String(format: "%016llx", hash), isDirectory: true)
   }
 
+  /// A directory every Woven Matter server of this user on this machine shares,
+  /// whatever its data folder; `prepare` creates it.
+  public static func shared(_ name: String) -> URL { parent.appendingPathComponent(name, isDirectory: true) }
+
   /// The path of socket `name` for `dataFolder`, with its directory prepared.
   public static func path(_ name: String, for dataFolder: URL) throws -> String {
     let directory = directory(for: dataFolder)

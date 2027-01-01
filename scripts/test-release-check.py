@@ -32,6 +32,17 @@ class ReleaseCheckTests(unittest.TestCase):
                     [], int(bool(items)), audit(items))):
                 self.assertEqual(checker.npm('channels', 'audit'), items)
 
+    def test_shipped_and_build_tooling_findings_are_told_apart(self):
+        found = {'sample': {'severity': 'high', 'via': [{'title': 'Sample', 'url': 'https://example.com'}]}}
+        reported = []
+        with patch.object(checker, 'npm', side_effect=lambda folder, *_: found if folder in ('adapters', 'scripts/build-npm') else {}):
+            checker.npm_security([], reported)
+        self.assertEqual(len(reported), 2)
+        self.assertIn('`adapters` (production graph)', reported[0])
+        self.assertIn('`scripts/build-npm` (build tooling, repairs to npm only, never ships)', reported[1])
+        for folder in checker.LOCKFILES:
+            self.assertTrue((checker.ROOT / folder / 'package-lock.json').is_file(), folder)
+
     def test_swift_package_names_and_advisories(self):
         def lookup(url, payload):
             packages = [q['package']['name'] for q in payload['queries']]
@@ -99,8 +110,8 @@ class ReleaseCheckTests(unittest.TestCase):
             raise ValueError('ordinary upstream offline')
 
         finding = {'sample': {'severity': 'low', 'via': ['dependency']}}
-        for reports, expected in [([{}, {}, {}], 0), ([finding, {}, {}], 1),
-                                  ([ValueError('offline'), finding, {}], 2)]:
+        for reports, expected in [([{}, {}, {}, {}], 0), ([finding, {}, {}, {}], 1),
+                                  ([ValueError('offline'), finding, {}, {}], 2)]:
             with self.subTest(expected=expected), patch.object(checker, 'fetch', side_effect=lookup), \
                     patch.object(checker, 'npm', side_effect=reports) as npm, \
                     patch('sys.argv', ['release-check.py', '--security-only']), \

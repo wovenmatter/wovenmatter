@@ -20,6 +20,7 @@ final class ServerConnection {
     @ObservationIgnored private var client: Client?
     /// Counts connections, so a follower can tell a new one from the one it lost.
     @ObservationIgnored private(set) var generation = 0
+    @ObservationIgnored private let id = UUID()
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private let hello: Hello
     /// Followers waiting for a new connection, woken when one opens.
@@ -164,7 +165,23 @@ final class ServerConnection {
         return (transport, { await transport.closed() })
     }
 
+    /// One connection, from when it opens until it is lost. The next one can be
+    /// to a server of another release, even at the same address.
+    struct Link: Hashable, Sendable {
+        let connection: UUID
+        let generation: Int
+    }
+
+    /// The connection there is now.
+    var link: Link? { isConnected ? Link(connection: id, generation: generation) : nil }
+
     // MARK: Requests
+
+    /// Asks over `link` alone: what was decided on a server's word is never asked of the next one.
+    func call<R: Request>(_ request: R, over link: Link) async throws -> R.Reply {
+        guard link == self.link else { throw ClientError.notConnected }
+        return try await call(request)
+    }
 
     func call<R: Request>(_ request: R, timeout: Duration? = nil) async throws -> R.Reply {
         guard let client else { throw ClientError.notConnected }

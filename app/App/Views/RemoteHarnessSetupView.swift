@@ -23,6 +23,15 @@ struct RemoteHarnessSetupView: View {
         selection.ordered.first { model.operation($0, on: machine.id) == .install }
     }
 
+    /// The selected harnesses still to install there.
+    private var installs: [AgentRuntimeKind] {
+        selection.ordered.filter { kind in
+            let harness = model.harness(kind, on: machine.id)
+            return kind != .defaultAgent && HarnessSetupPresentation.offersInstall(
+                installed: harness?.isInstalled == true, needsAdapter: harness?.needsAdapter == true, unavailable: harness?.state == .unavailable)
+        }
+    }
+
     init(application: ApplicationModel, machine: Machine, onClose: @escaping () -> Void) {
         self.application = application
         self.machine = machine
@@ -56,11 +65,11 @@ struct RemoteHarnessSetupView: View {
                         Button("Back") { step = 0 }
                             .buttonStyle(SettingsQuietButtonStyle()).disabled(busy)
                         Button("Retry selected installs", action: beginInstalls)
-                            .buttonStyle(SettingsQuietButtonStyle()).disabled(busy)
+                            .buttonStyle(SettingsQuietButtonStyle()).disabled(busy || installs.isEmpty)
                     }
                     Spacer()
                     if step == 0 {
-                        Button(selection.selected.count == 1 ? "Continue" : "Install and continue") {
+                        Button(installs.isEmpty ? "Continue" : "Install and continue") {
                             step = 1
                             expanded = selection.selected
                             beginInstalls()
@@ -95,14 +104,17 @@ struct RemoteHarnessSetupView: View {
                         HarnessLogoIcon(logo: HarnessLogo(runtimeKind: kind), size: 24)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(kind.displayName).font(.system(size: 13, weight: .medium))
-                            Text(kind == .defaultAgent ? "Included" : harness?.state == .unavailable ? "Unavailable"
+                            Text(kind == .defaultAgent ? "Included" : harness?.state == .unavailable || harness?.needsAdapter == true ? harness?.state.displayName ?? ""
                                  : harness?.isInstalled == true ? "Installed" : "Install on this device")
                                 .font(.system(size: 11.5)).foregroundStyle(WovenPalette.mutedForeground)
                         }
                         Spacer()
-                        Toggle(kind.displayName, isOn: Binding(get: { selection.selected.contains(kind) },
-                            set: { selection.select(kind, enabled: $0) }))
-                            .labelsHidden().toggleStyle(CompactSwitchToggleStyle()).disabled(kind == .defaultAgent || harness?.state == .unavailable)
+                        // A CLI without its adapter has nothing to install; its adapter comes with Woven Matter.
+                        if harness?.needsAdapter != true {
+                            Toggle(kind.displayName, isOn: Binding(get: { selection.selected.contains(kind) },
+                                set: { selection.select(kind, enabled: $0) }))
+                                .labelsHidden().toggleStyle(CompactSwitchToggleStyle()).disabled(kind == .defaultAgent || harness?.state == .unavailable)
+                        }
                     }.padding(16)
                     if kind != AgentRuntimeKind.allCases.max(by: { $0.presentationRank < $1.presentationRank }) {
                         Rectangle().fill(theme.palette.border).frame(height: 1).padding(.horizontal, 16)
@@ -137,9 +149,8 @@ struct RemoteHarnessSetupView: View {
 
     /// The machine's server installs the selected harnesses in order.
     private func beginInstalls() {
-        let kinds = selection.ordered.filter { $0 != .defaultAgent && model.harness($0, on: machine.id)?.isInstalled != true }
-        guard !kinds.isEmpty else { return }
-        model.installHarnesses(kinds, on: machine.id)
+        guard !installs.isEmpty else { return }
+        model.installHarnesses(installs, on: machine.id)
     }
 
     private func finish() {

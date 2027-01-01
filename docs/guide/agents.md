@@ -32,8 +32,11 @@ The first row in **Settings → Agents → Codex** and **Settings → Agents →
 Pi Durable** chooses that agent's logo throughout Woven Matter. Each choice
 syncs across your machines, and the most recent change wins.
 
-Use **Check for updates** or **Update** in the harness's **Software** row.
-Finish the chats that use a harness before updating it.
+Use **Check for updates** or **Update** in the harness's **Software** row. The
+row also says whose each part is. The harness itself is yours: Woven Matter
+updates it with whatever installed it, and only when you ask. Pi Durable,
+channels and the adapters that connect Codex and Claude Code are managed by
+Woven Matter. Finish the chats that use a harness before updating it.
 **Settings → Updates** lists every harness on every machine and updates them
 together; see [Updates](updates.md).
 

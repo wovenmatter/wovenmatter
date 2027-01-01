@@ -1,16 +1,42 @@
 import Foundation
+import WovenProtocol
+
+/// Who owns a piece of software on a machine, as Settings names it.
+enum HarnessOwner: Hashable, Sendable {
+    /// Woven Matter's own: Pi Durable, channels and the connectors.
+    case woven
+    /// The person's own CLI, by what installed it: "its own installer", "Homebrew", "npm".
+    case person(installedWith: String?)
+
+    init(_ installation: RuntimeInstallation?) {
+        switch installation?.owner {
+        case .vendor?: self = .person(installedWith: "its own installer")
+        case .homebrew?: self = .person(installedWith: "Homebrew")
+        case .npm?: self = .person(installedWith: "npm")
+        default: self = .person(installedWith: nil)
+        }
+    }
+}
 
 /// One part of a harness on one machine: the CLI, its connector, or a bundled piece.
 struct HarnessComponent: Identifiable, Hashable, Sendable {
     let id: String
     var displayName: String
+    var owner: HarnessOwner
     var path: String?
     var installedVersion: String?
     /// The version an update would bring, when one is available.
     var updateVersion: String?
     var isInstalled: Bool
-    /// Installed by the system's package manager; it is updated there, not from Woven.
-    var isSystemInstall: Bool
+
+    /// "Codex CLI is yours, installed with Homebrew at /opt/homebrew/bin/codex."
+    var ownership: String {
+        switch owner {
+        case .woven: "\(displayName) is managed by Woven Matter."
+        case .person(let installer):
+            "\(displayName) is yours" + (installer.map { ", installed with \($0)" } ?? "") + (path.map { " at \($0)" } ?? "") + "."
+        }
+    }
 }
 
 /// What a machine's server reports about one harness installed there.
@@ -18,9 +44,9 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
     enum State: Hashable, Sendable {
         case ready
         case notInstalled
-        /// The CLI is here and the server is installing its ACP adapter.
+        /// The CLI is here and a server of an earlier release is installing its ACP adapter.
         case settingUp
-        /// The CLI is here but its ACP adapter is not, so no session can start.
+        /// The CLI is here but its ACP adapter, which comes with Woven Matter, is not, so no session can start.
         case adapterRequired
         case signInRequired
         case unavailable
@@ -44,9 +70,13 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
     var state: State
     var components: [HarnessComponent]
     var isInstalled: Bool
-    /// Installed by the system's package manager on that machine.
-    var isSystemInstall: Bool
-    var path: String?
+    /// The person's CLI there: what owns it and how it is updated. Nil for Pi
+    /// Durable, without the CLI, and from a server that does not say.
+    var installation: RuntimeInstallation?
+    /// What the CLI lacks that Woven Matter needs.
+    var incompatible: String?
+    /// The server there is of a release that can't be asked for just an install, or just this update.
+    var needsWovenUpdate = false
     var versionCheck: UpdateCheck
     /// Install or update attempts that failed in a row.
     var failureCount: Int
@@ -62,6 +92,30 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
     var installedVersion: String? {
         components.first(where: { $0.displayName.hasSuffix(" CLI") })?.installedVersion
             ?? components.first?.installedVersion
+    }
+
+    /// Woven Matter asks an earlier release's server for neither an install nor an update: that one may
+    /// update whatever CLI it finds, with whatever tool.
+    static func updateWovenFirst(_ kind: AgentRuntimeKind) -> String {
+        "Update Woven Matter on that machine first. The release there can't install or update \(kind.displayName) safely."
+    }
+
+    /// Whose each installed part is, one line each.
+    var ownership: [String] { components.filter(\.isInstalled).map(\.ownership) }
+
+    /// How to update it by hand, when Woven Matter can't or can't tell that there is an update.
+    var manualUpdate: String? {
+        if needsWovenUpdate { return Self.updateWovenFirst(runtimeKind) }
+        guard let installation else { return nil }
+        if let guidance = installation.guidance { return guidance }
+        guard versionCheck == .unavailable, let command = installation.command else { return nil }
+        return "To update it yourself, run: \(command)"
+    }
+
+    /// The same command elsewhere on that machine, which sessions don't run.
+    var otherInstallations: String? {
+        guard let others = installation?.others, !others.isEmpty else { return nil }
+        return "Woven Matter runs this one. There is another at \(others.joined(separator: " and "))."
     }
 
     var summary: String {

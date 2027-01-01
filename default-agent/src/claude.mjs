@@ -8,6 +8,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { getSystemMessageText, renderSystemMessageUpdate } from '@earendil-works/pi-ai/utils/text';
 import { getCurrentTools } from '@earendil-works/pi-ai/utils/transcript';
+import { useClaude, useClaudeNow } from './claude-use.mjs';
 import { humanMessage } from './rpc.mjs';
 
 // The Claude subscription is the Claude Code sign-in on this machine, used
@@ -60,10 +61,18 @@ function limitsEnvironment() {
   return env;
 }
 
-async function sdkQuery(options) {
-  const pathToClaudeCodeExecutable = claudeExecutable();
+// Uses Claude Code until the query is closed, which every caller does. Once its abort signal has
+// fired no query is made, also while it waits for an update of Claude Code.
+export async function sdkQuery(options) {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
-  return query({ ...options, options: { ...options.options, pathToClaudeCodeExecutable, mcpServersDelivery: 'argv' } });
+  const end = await useClaude({ signal: options.options.abortController?.signal });
+  try {
+    const pathToClaudeCodeExecutable = claudeExecutable();
+    const session = query({ ...options, options: { ...options.options, pathToClaudeCodeExecutable, mcpServersDelivery: 'argv' } });
+    const close = session.close?.bind(session);
+    session.close = () => { try { close?.(); } finally { end(); } };
+    return session;
+  } catch (error) { end(); throw error; }
 }
 
 // Whether Claude Code on this machine is signed in with a Claude subscription. `signedIn` is
@@ -72,14 +81,16 @@ async function sdkQuery(options) {
 // it is signed in another way (an API key or the Anthropic Console), which is not the subscription.
 export async function claudeStatus() {
   let executable, stdout;
-  try { executable = claudeExecutable(); } catch { return { signedIn: false, installed: false }; }
+  const end = useClaudeNow();
+  if (!end) return {};
+  try { executable = claudeExecutable(); } catch { end(); return { signedIn: false, installed: false }; }
   try {
     ({ stdout } = await execute(executable, ['auth', 'status', '--json'], { env: claudeEnvironment(), timeout: 10000, maxBuffer: 65536 }));
   } catch (error) {
     // Signed out, it exits 1 and still prints its status.
     if (!error.stdout) return {};
     stdout = error.stdout;
-  }
+  } finally { end(); }
   try {
     const value = JSON.parse(stdout);
     const signedIn = value.loggedIn === true && value.authMethod === 'claude.ai';

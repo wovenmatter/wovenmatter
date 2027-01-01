@@ -37,8 +37,8 @@ its own models and defaults.
 **More → Subagents** sets how many subagents can be active in one conversation.
 It applies to new conversations; the parent agent does not count.
 
-**More → Software** shows the installed Pi Durable SDK on each machine, with
-**Check for updates** and **Update**.
+**More → Software** shows the Pi Durable SDK on each machine. It comes with
+Woven Matter and changes when you update that.
 
 ## Where sign-ins are kept
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the test suite: static checks, the Swift packages (protocol, library and
-# server, through the server package) and the two Node children. No test calls
+# server, through the server package), the two Node children and the ACP adapters. No test calls
 # a provider. Macs also build the server core for iOS, run iOS package tests
 # and exercise keyboard focus in an offscreen AppKit window.
 # Pull request CI runs the parts of --ci separately on Linux.
@@ -35,6 +35,8 @@ for path in ("ios/Package.resolved", "ios/WovenMatter.xcodeproj/project.xcworksp
         raise SystemExit(f"{path} must match the server's package pins.")
 PINS
   python3 -B scripts/test-release-check.py
+  python3 -B scripts/test-js-payload.py
+  python3 -B scripts/test-swift-ci-runs.py
   python3 -B scripts/test-browser-media.py
   python3 -B scripts/test-release.py
   python3 -B scripts/test-previous-release.py
@@ -89,6 +91,11 @@ run_swift_tests() (
   # A shell started by Woven inherits the installed app's resource path.
   # Exercise the harness files in this checkout.
   unset WOVEN_RESOURCES
+  # Stand-in CLIs never count as uses of the person's own.
+  local uses
+  uses="$(mktemp -d)"
+  trap 'rm -rf "$uses"' EXIT
+  export WOVEN_CLI_UPDATES="$uses/cli-updates"
   if [ "$(uname -s)" = Linux ] && [ "$1" != --all ]; then
     # Several Swift tests silently skip when the Node runtime is missing.
     if [ "$(node --version)" != "v$(cat default-agent/.node-version)" ]; then
@@ -144,6 +151,11 @@ run_swift_tests() (
         app/App/Client/Types/{WorkspaceAssetTabs,WorkspaceVisibleContext}.swift scripts/test-support/WorkspaceVisibleContextTests.swift \
         -o "$products/check-shared-on-send"
       "$products/check-shared-on-send"
+      swiftc -swift-version 6 -I "$products" "$products/WovenProtocol.o" \
+        app/App/Client/{MachinesStore,MachinesStore+Harnesses}.swift app/App/Client/Connection/MachineConnections.swift \
+        app/App/Client/Types/{DropPlacement,HarnessInstallation,Machine,MachineServer,UpdateCheck,Workspace}.swift \
+        scripts/test-support/HarnessReconnectTests.swift -o "$products/check-harness-reconnect"
+      "$products/check-harness-reconnect"
       swiftc -swift-version 6 app/App/Documents/AppDataJavaScript.swift scripts/test-support/AppDataPageTests.swift \
         -o "$products/check-app-data"
       "$products/check-app-data"
@@ -187,18 +199,23 @@ run_ios_package_tests() {
   swift test --package-path ios --force-resolved-versions ${scratch[@]+"${scratch[@]}"}
 }
 
-# Installs a Node child's committed package graph when node_modules is missing
-# or older than the lockfile, then runs its tests with the repository's Node.
+# Installs a Node project's committed package graph, with any further npm options,
+# when node_modules is missing or older than the lockfile, then runs its tests
+# with the repository's Node.
 run_node_tests() {
-  (cd "$1" && {
+  local project="$1"
+  shift
+  (cd "$project" && {
     [ -f node_modules/.package-lock.json ] && [ ! package-lock.json -nt node_modules/.package-lock.json ] \
-      || "$repo_root/scripts/with-pinned-node.sh" npm ci --no-audit --no-fund
+      || "$repo_root/scripts/with-pinned-node.sh" npm ci --no-audit --no-fund "$@"
   } && "$repo_root/scripts/with-pinned-node.sh" npm test)
 }
 
 run_children() {
   run_node_tests default-agent
   run_node_tests channels
+  # As they ship: without the CLI builds their packages offer.
+  run_node_tests adapters --omit=optional --ignore-scripts
 }
 
 case "${1:---all}" in
@@ -226,6 +243,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/UpdateCheck.swift \
           scripts/test-support/UpdateCheckTests.swift -o "$scratch/check-update-status"
         "$scratch/check-update-status"
+        swiftc -swift-version 6 app/App/Client/Types/HarnessSetupPresentation.swift \
+          scripts/test-support/HarnessSetupTests.swift -o "$scratch/check-harness-setup"
+        "$scratch/check-harness-setup"
         swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
           scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
         "$scratch/check-update-patches"

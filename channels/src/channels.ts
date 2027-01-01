@@ -13,7 +13,7 @@ import { type SqliteDatabase, SqliteStorage } from "@earendil-works/pi-durable/s
 import { type ChannelHarnessOptions, defaultAgent } from "./agent.ts";
 import { type MessageFiles, untilAborted } from "./attachments.ts";
 import { type ModelRef, type Profile, parseModelRef, type Reasoning } from "./config.ts";
-import { GOAL_WAIT, messageSent, setGoal, stopGoals } from "./goals.ts";
+import { messageSent, setGoal, stopGoals } from "./goals.ts";
 import { conversationId as toConversationId, entryId as toEntryId } from "./ids.ts";
 import { fallbackNote, type Limit, type LimitEntry, type ModelAvailability } from "./limits.ts";
 import { contextNote } from "./message-context.ts";
@@ -674,8 +674,6 @@ export class ThreadTitles {
   async idle(): Promise<void> {
     while (this.#inFlight.size) await Promise.all(this.#inFlight.values());
   }
-
-  get busy(): boolean { return this.#inFlight.size > 0; }
 
   async close(): Promise<void> {
     this.#abort.abort();
@@ -1357,21 +1355,6 @@ export class ChannelManager {
       this.#options.onChannelsChanged?.();
     }
     return this.record(id);
-  }
-
-  /**
-   * Live runs across every open channel: queued submissions plus running tasks, from Pi Durable's
-   * inspection. A goal that only waits for a report is none. A failed inspection is never treated as idle.
-   */
-  async activeWork(): Promise<number> {
-    let count = 0;
-    for (const pending of [...this.#channels.values()]) {
-      const channel = await pending.catch(() => undefined);
-      if (!channel) continue;
-      const live = await channel.harness.inspect(ctx);
-      count += live.submissions.length + live.tasks.filter((task) => task.record.kind !== GOAL_WAIT).length;
-    }
-    return count;
   }
 
   async close(): Promise<void> {

@@ -96,6 +96,7 @@ actor HarnessCredentials {
   /// Finds a harness CLI; the sign-in routes use it too.
   nonisolated let locate: @Sendable (String) -> String?
   private let now: @Sendable () -> Date
+  private let updates = CLIUpdates.shared
   /// How long Codex's app server may take to answer a reading; a renewal may take twice as long.
   private let patience: Duration
   private var kept: [Provider: (reading: Reading, at: Date)] = [:]
@@ -221,6 +222,10 @@ actor HarnessCredentials {
   }
 
   private func read(_ provider: Provider, generation: Int) async -> Reading {
+    // A harness being replaced is not one that is gone.
+    if updates.isUpdating(provider.command) {
+      return keptToken(provider) ?? Reading(status: .couldNotCheck("\(provider.harnessName) is being updated. Try again in a moment."))
+    }
     guard let cli = locate(provider.command) else { return Reading(status: .notInstalled) }
     let found: Reading
     switch provider {
@@ -332,9 +337,10 @@ actor HarnessCredentials {
   /// use OpenAI's models, whatever Codex is set up to use, because with
   /// another provider it reports no sign-in at all.
   private func codexAuth(_ cli: String, renew: Bool) async throws -> (method: String?, token: String?) {
+    guard let use = updates.useNow(Provider.chatGPT.command) else { throw RuntimeError.failed("Codex is being updated.") }
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     let child = try ChildProcess(executable: cli, arguments: ["app-server", "-c", "model_provider=openai"],
-                                 directory: scratch.path, environment: childEnvironment())
+                                 directory: scratch.path, environment: childEnvironment(), use: use)
     let connection = ACPConnection(child: child)
     await connection.start(receive: { incoming in
       if case .request(let id, _, _) = incoming {
@@ -386,6 +392,8 @@ actor HarnessCredentials {
     let left = token.map { Int($0.expires.timeIntervalSince(now())) } ?? 0
     var extra = childEnvironment()
     extra["GROK_AUTH_EARLY_INVALIDATION_SECS"] = String(min(max(left, 0) + 120, 6 * 3600 - 60))
+    guard let use = updates.useNow(Provider.grok.command) else { return .failed("Grok Build is being updated. Try again in a moment.") }
+    defer { use.end() }
     let run = await ChildProcess.run(cli, ["models"], directory: home.path, environment: extra, timeout: patience * 2)
     if case .found(let renewed?) = Self.grokToken(at: grokFile), renewed.expires > now(),
        renewed.expires > token?.expires ?? .distantPast {

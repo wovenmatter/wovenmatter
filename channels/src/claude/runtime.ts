@@ -1,6 +1,7 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { chmod, lstat, mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { useClaude } from "./use.ts";
 
 /**
  * The Claude Agent SDK runtime: where Claude Code runs and with which environment. It runs the
@@ -109,14 +110,33 @@ export class ClaudeAgentRuntime {
     };
   }
 
+  /**
+   * Uses Claude Code until the query is closed, which every caller does. Once its abort signal has
+   * fired no query is made, also while it waits for an update of Claude Code.
+   */
   async query(params: Parameters<ClaudeSdkQuery>[0]): Promise<ReturnType<ClaudeSdkQuery>> {
     if (this.options.query) return this.options.query(params);
-    const options = { ...params.options, pathToClaudeCodeExecutable: claudeExecutable(), mcpServersDelivery: "argv" };
     const sdk = await loadClaudeAgentSDK();
-    return sdk.query({
-      prompt: params.prompt,
-      options,
-    } as unknown as Parameters<typeof sdk.query>[0]) as unknown as ReturnType<ClaudeSdkQuery>;
+    const end = await useClaude({ signal: (params.options.abortController as AbortController | undefined)?.signal });
+    try {
+      const options = { ...params.options, pathToClaudeCodeExecutable: claudeExecutable(), mcpServersDelivery: "argv" };
+      const session = sdk.query({
+        prompt: params.prompt,
+        options,
+      } as unknown as Parameters<typeof sdk.query>[0]) as unknown as ReturnType<ClaudeSdkQuery>;
+      const close = session.close?.bind(session);
+      session.close = () => {
+        try {
+          close?.();
+        } finally {
+          end();
+        }
+      };
+      return session;
+    } catch (error) {
+      end();
+      throw error;
+    }
   }
 }
 

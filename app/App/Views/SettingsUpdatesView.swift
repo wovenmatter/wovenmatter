@@ -53,6 +53,7 @@ struct SettingsUpdatesView: View {
         case .checking: SettingsStatus("Checking")
         case .unavailable: SettingsStatus("Couldn’t check", tone: .warning)
         case .available: SettingsStatus("Update available", tone: .warning)
+        case .manual: SettingsStatus("Update by hand", tone: .warning)
         case .current: SettingsStatus("Up to date", tone: .good)
         }
     }
@@ -225,6 +226,7 @@ struct SettingsUpdatesView: View {
                         .accessibilityLabel("Update \(harness.name) on \(machine.isThisMachine ? "this Mac" : machine.name)")
                 }
             }
+            if let note = harness.note { SettingsNote(note) }
             if let error = harness.error { SettingsError(error) }
         }
     }

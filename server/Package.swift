@@ -39,6 +39,7 @@ let package = Package(
       name: "WovenServerKit",
       dependencies: [
         "WovenServerCore",
+        "CWovenLaunch",
         .product(name: "WovenProtocol", package: "protocol"),
         .product(name: "WovenLibrary", package: "library"),
         .product(name: "NIOCore", package: "swift-nio"),
@@ -49,6 +50,8 @@ let package = Package(
       ],
       swiftSettings: [.enableUpcomingFeature("ExistentialAny")]
     ),
+    // Starts a program that is given none of the server's open files, which takes calls Swift can't make.
+    .target(name: "CWovenLaunch"),
     .executableTarget(
       name: "woven-server",
       dependencies: ["WovenServerKit"],
@@ -78,6 +81,7 @@ let package = Package(
       name: "ServerTests",
       dependencies: [
         "WovenServerKit",
+        "CWovenLaunch",
         "fake-acp-agent",
         .product(name: "WovenProtocol", package: "protocol"),
         .product(name: "WovenLibrary", package: "library"),

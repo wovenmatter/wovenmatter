@@ -1,9 +1,11 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeAgentProvider, claudeRequest, MAX_EXTRA_BODY } from "../src/claude/provider.ts";
 import { ClaudeAgentRuntime, type ClaudeSdkQuery, claudeExecutable } from "../src/claude/runtime.ts";
+import { runs, updating, useClaude } from "../src/claude/use.ts";
 import { NATIVE_KEY, ServerCredentials } from "../src/host/credentials.ts";
 import { FileModelsStore, newestFirst } from "../src/model-catalog.ts";
 import { claudeFacts, claudeModelName } from "../src/claude/window.ts";
@@ -28,6 +30,112 @@ describe("the installed Claude Code", () => {
     await chmod(join(installed, "claude"), 0o755);
     expect(claudeExecutable([none, plain, installed].join(delimiter))).toBe(join(installed, "claude"));
     expect(() => claudeExecutable([none, plain].join(delimiter))).toThrow("Claude Code is not installed on this machine.");
+  });
+
+  it("shows each use while it lasts, and waits while a server here replaces it", async () => {
+    const folder = join(dir.path, "updates");
+    const mark = join(folder, `claude.updating.${process.pid}.a`);
+    const uses = async () => (await readdir(folder)).filter((name) => name.startsWith(`claude.use.${process.pid}.`));
+    const first = await useClaude({ folder });
+    expect(await uses()).toHaveLength(1);
+    first();
+    expect(await uses()).toEqual([]);
+    await writeFile(mark, "");
+    let end: (() => void) | undefined;
+    const start = useClaude({ folder }).then((ended) => {
+      end = ended;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(end).toBeUndefined();
+    expect(await uses()).toEqual([]);
+    await rm(mark);
+    await start;
+    expect(await uses()).toHaveLength(1);
+    end?.();
+    // A mark left by a server that is gone holds nothing.
+    for (const gone of ["999999999", "-999999999"]) await writeFile(join(folder, `claude.updating.${gone}.a`), "");
+    (await useClaude({ folder }))();
+  });
+
+  describe("with another process group here", () => {
+    let id: number;
+    let child: ReturnType<typeof spawn>;
+    beforeEach(() => {
+      child = spawn("/bin/sleep", ["20"], { detached: true, stdio: "ignore" });
+      id = child.pid ?? 0;
+    });
+    afterEach(() => {
+      child.kill("SIGKILL");
+    });
+
+    it("is not held by what has ended and only waits for its parent, and is by what nobody can tell", async () => {
+      const proc = join(dir.path, "proc");
+      // As Linux lists them: each process's state, group and number of threads.
+      const list = async (listed: [number, string, number, number][]) => {
+        await rm(proc, { recursive: true, force: true });
+        for (const [pid, state, of, threads] of [[1, "S", 1, 1] as const, ...listed]) {
+          for (let thread = 0; thread < threads; thread++) await mkdir(join(proc, `${pid}/task/${pid + thread}`), { recursive: true });
+          await writeFile(join(proc, `${pid}/stat`), `${pid} (a) S 1 (b) ${state} 1 ${of} 0 0`);
+        }
+      };
+      const cases: [[number, string, number, number][], boolean, boolean][] = [
+        [[[id, "Z", id, 1]], false, false],
+        [[[id, "Z", id, 1], [id + 1, "Z", id, 1], [id + 2, "S", 7, 1]], false, false],
+        [[[id, "Z", id, 1], [id + 1, "S", id, 1]], false, true],
+        // Its first thread has ended and others go on.
+        [[[id, "Z", id, 3]], true, true],
+        [[[id, "S", id, 1]], true, true],
+        // It answers a signal and is not in the list.
+        [[[id + 1, "Z", 7, 1]], true, true],
+      ];
+      for (const [listed, one, all] of cases) {
+        await list(listed);
+        expect([runs(id, proc), runs(-id, proc)], JSON.stringify(listed)).toEqual([one, all]);
+      }
+      // Where others' processes are hidden, and without any list.
+      await list([[id, "Z", id, 1]]);
+      await rm(join(proc, "1"), { recursive: true });
+      expect([runs(-id, proc), runs(-id, join(proc, "missing"))]).toEqual([true, true]);
+    });
+
+    it("is never freed by a server that dies as it hands an update to its updater", () => {
+      const dead = `claude.updating.${spawnSync("/usr/bin/true").pid}.a`;
+      const looks = [[dead], [dead, `claude.updating.-${id}.a`]];
+      // The updater's mark comes just after the first look.
+      expect(updating(dir.path, () => (looks.length > 1 ? looks.shift() : looks[0]) ?? [])).toBe(true);
+      expect(updating(dir.path, () => [dead])).toBe(false);
+      for (const holder of ["-2147483648", "2147483648", "-99999999999999999999", "0", "1", "-1", "", "x"]) {
+        expect(updating(dir.path, () => [`claude.updating.${holder}.a`]), holder).toBe(true);
+      }
+    });
+  });
+
+  it("stops waiting for an update, and starts nothing, once its request is given up on", async () => {
+    const folder = join(dir.path, "updates");
+    const mark = join(folder, `claude.updating.${process.pid}.a`);
+    const ran = join(dir.path, "ran");
+    await mkdir(folder);
+    await writeFile(mark, "");
+    await writeFile(join(dir.path, "claude"), `#!/bin/sh\necho x >> '${ran}'\n`);
+    await chmod(join(dir.path, "claude"), 0o755);
+    vi.stubEnv("WOVEN_CLI_UPDATES", folder);
+    vi.stubEnv("PATH", dir.path + delimiter + process.env.PATH);
+    try {
+      const runtime = new ClaudeAgentRuntime({ directory: dir.path });
+      const waiting = new AbortController();
+      const query = () => runtime.query({ prompt: (async function* () {})(), options: { abortController: waiting } });
+      const started = Date.now();
+      setTimeout(() => waiting.abort(), 300);
+      await expect(query()).rejects.toMatchObject({ name: "AbortError" });
+      expect(Date.now() - started).toBeLessThan(2000);
+      // Nor does one begin that was given up on before, with nothing to wait for.
+      await rm(mark);
+      await expect(query()).rejects.toMatchObject({ name: "AbortError" });
+      expect(await readdir(folder)).toEqual([]);
+      await expect(readdir(dir.path)).resolves.not.toContain("ran");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

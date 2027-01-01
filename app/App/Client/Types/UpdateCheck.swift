@@ -1,11 +1,25 @@
 /// Only a comparison with a published release can confirm that software is current.
 enum UpdateCheck: Hashable, Sendable {
     case notChecked, checking, unavailable, current, available
+    /// A newer release is out, which the person installs by hand.
+    case manual
 
-    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool) {
+    init(checked: Bool, installed: String?, latest: String?, updateAvailable: Bool, canUpdate: Bool) {
         if !checked { self = .notChecked }
         else if installed?.isEmpty != false || latest?.isEmpty != false { self = .unavailable }
-        else { self = updateAvailable ? .available : .current }
+        else { self = !updateAvailable ? .current : canUpdate ? .available : .manual }
+    }
+
+    /// The newest release found in a check, and the installation it was looked up for. It says
+    /// nothing of another one: a CLI that Homebrew, npm or its own installer now owns instead, or
+    /// that follows another channel, has to be checked again.
+    struct Release<Installation: Hashable & Sendable>: Hashable, Sendable {
+        /// Nil when the check could not find one.
+        var version: String?
+        /// Nil when the machine named none.
+        var installation: Installation?
+
+        func covers(_ other: Installation?) -> Bool { installation == other }
     }
 
     static func canReuse(age: Double?, unavailable: Bool) -> Bool {
@@ -40,6 +54,7 @@ enum UpdateCheck: Hashable, Sendable {
         if checks.contains(.checking) { return .checking }
         if checks.contains(.available) { return .available }
         if checks.contains(.unavailable) { return .unavailable }
+        if checks.contains(.manual) { return .manual }
         if checks.isEmpty || checks.contains(.notChecked) { return .notChecked }
         return .current
     }

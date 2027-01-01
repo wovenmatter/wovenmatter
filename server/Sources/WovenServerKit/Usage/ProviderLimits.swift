@@ -60,9 +60,10 @@ struct ProviderLimits: Sendable {
   /// The Codex CLI's own sign-in, asked through its app server as Codex asks
   /// it, so Codex renews its own token.
   private func codexCLI() async -> UsageLimit? {
-    guard let codex = ChildProcess.find("codex", path: environment["PATH"]) else { return nil }
+    // While it is being replaced there is nothing to ask; the next reading does.
+    guard let use = CLIUpdates.shared.useNow("codex"), let codex = ChildProcess.find("codex", path: environment["PATH"]) else { return nil }
     do {
-      return try await ask(codex, ["app-server"]) { connection in
+      return try await ask(codex, ["app-server"], use: use) { connection in
         _ = try await connection.request("initialize", .object(["clientInfo": .object(["name": .string(ACPProfile.clientName),
                                                                                          "version": .string("1")])]),
                                          timeout: .seconds(Self.patience))
@@ -202,9 +203,9 @@ struct ProviderLimits: Sendable {
   /// plan's billing, which its own /usage shows. Who is signed in comes from
   /// its sign-in file; only the account's names are read from it.
   private func grok() async -> UsageLimit? {
-    guard let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else { return nil }
+    guard let use = CLIUpdates.shared.useNow("grok"), let grok = ChildProcess.find("grok", path: environment["PATH"]), let account = grokAccount() else { return nil }
     do {
-      return try await ask(grok, ["agent", "stdio"]) { connection in
+      return try await ask(grok, ["agent", "stdio"], use: use) { connection in
         _ = try await connection.request("initialize", .object(["protocolVersion": .integer(1), "clientCapabilities": .object([:])]),
                                          timeout: .seconds(Self.patience))
         let billing = try await connection.request("_x.ai/billing", .object([:]), timeout: .seconds(Self.patience))
@@ -398,10 +399,10 @@ struct ProviderLimits: Sendable {
 
   /// Starts `executable` in the scratch folder, talks JSON-RPC with it over
   /// stdio through `body`, and stops it, its children too.
-  private func ask(_ executable: String, _ arguments: [String],
+  private func ask(_ executable: String, _ arguments: [String], use: CLIUpdates.Use,
                    _ body: @escaping @Sendable (ACPConnection) async throws -> UsageLimit?) async throws -> UsageLimit? {
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-    let child = try ChildProcess(executable: executable, arguments: arguments, directory: scratch.path, environment: [:])
+    let child = try ChildProcess(executable: executable, arguments: arguments, directory: scratch.path, environment: [:], use: use)
     let connection = ACPConnection(child: child)
     await connection.start(receive: { incoming in
       // Nothing is run for it: a question it asks is refused.

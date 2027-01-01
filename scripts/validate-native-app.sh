@@ -101,11 +101,27 @@ test ! -e "$channels/node_modules/@anthropic-ai"
 test ! -e "$channels/node_modules/@earendil-works"
 # The bundled Node runs the channels CLI (the runtime has no version of its own).
 "${resources}/default-agent/bin/node" "$channels/src/cli.ts" --help | grep '^Usage: ' >/dev/null
-# Only those two ship as Node packages. A runtime folder an earlier build made under
+# The ACP adapters (Resources/adapters), run by the same Node. They start without a CLI
+# build of their own; adapters/test covers how each answers.
+"${resources}/default-agent/bin/node" --input-type=module --eval \
+  'import { readFileSync } from "node:fs"; import { join } from "node:path";
+   const [resources] = process.argv.slice(1);
+   const { harnesses } = JSON.parse(readFileSync(join(resources, "harnesses/catalog.json"), "utf8"));
+   const adapted = harnesses.filter(harness => harness.adapterPackage);
+   if (adapted.length !== 2) throw new Error("The catalog names " + adapted.length + " adapters.");
+   for (const { adapterPackage, command } of adapted) {
+     const folder = join(resources, "adapters/node_modules", adapterPackage);
+     readFileSync(join(folder, JSON.parse(readFileSync(join(folder, "package.json"), "utf8")).bin[command]));
+   }' "$resources"
+# Every JavaScript package is one the audited lockfiles record, and no package manager or vendor CLI ships.
+python3 -B "$repo_root/scripts/verify-js-payload.py" "$resources"
+# The harness files are this checkout's and nothing an earlier build left.
+diff -r -x .DS_Store "$repo_root/harnesses" "${resources}/harnesses"
+# Only those three ship as Node packages. A runtime folder an earlier build made under
 # another name stays in an incrementally built app, and would ship stale code.
 packages="$(find "$resources" -mindepth 2 -maxdepth 2 -name package.json \
-  -not -path "${resources}/default-agent/*" -not -path "${channels}/*")"
-test -z "$packages" || { printf 'Node packages outside the two runtimes:\n%s\n' "$packages" >&2; exit 1; }
+  -not -path "${resources}/default-agent/*" -not -path "${channels}/*" -not -path "${resources}/adapters/*")"
+test -z "$packages" || { printf 'Node packages outside the two runtimes and the adapters:\n%s\n' "$packages" >&2; exit 1; }
 test -f "${resources}/harnesses/catalog.json"
 test -x "${resources}/harnesses/codex-app-server.sh"
 test -f "${resources}/harnesses/codex-app-server.mjs"

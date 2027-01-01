@@ -5,11 +5,11 @@ import { ServerCredentials } from './credentials.mjs';
 import { catalog, createModels, probeLocalServer, providerList, registerLocalServers } from './models.mjs';
 import { readLimits } from './limits.mjs';
 import { humanMessage } from './rpc.mjs';
-import { updateSDK } from './sdk.mjs';
+import { sdkVersion } from './sdk.mjs';
 import { dataDirectory } from './data.mjs';
 
 // One request on stdin, one JSON line with its result or error on stdout, then exit.
-export async function runControl(sdkVersion) {
+export async function runControl() {
   const data = dataDirectory();
   await mkdir(data, { recursive: true, mode: 0o700 });
   const write = value => new Promise(resolve => process.stdout.write(JSON.stringify(value) + '\n', resolve));
@@ -32,7 +32,6 @@ export async function runControl(sdkVersion) {
 }
 
 async function perform(request, { data }) {
-  if (request.action === 'update-sdk') return updateSDK(data);
   if (request.action === 'local-catalogs') {
     // One short-lived process for all the local servers. Each failure preserves only that server's old list.
     return Promise.all(request.servers.map(async ({ url, key }) =>

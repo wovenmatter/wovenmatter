@@ -410,7 +410,7 @@ describe("a timer and a goal", () => {
 });
 
 describe("a goal that waits for a session's report", () => {
-  it("goes on when the session is gone, and is no work under way meanwhile", async () => {
+  it("goes on when the session is gone", async () => {
     const { machine, channel } = await openChannel((_request, count) => (count === 1 ? say("Started one.") : met()));
     let gone = false;
     machine.owed = async () => !gone;
@@ -419,7 +419,6 @@ describe("a goal that waits for a session's report", () => {
     await idle(channel);
     await settle();
     expect(machine.requests).toHaveLength(1);
-    expect(await machine.manager.activeWork()).toBe(0);
     gone = true;
     await until(async () => !(await goal(channel)));
     expect(await goalTurns(channel)).toBe(1);

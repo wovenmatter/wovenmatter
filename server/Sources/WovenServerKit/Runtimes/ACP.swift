@@ -57,6 +57,8 @@ struct ACPProfile: Sendable {
   var logFile: URL?
   /// The Woven MCP and instructions for the native session.
   var tools: ToolAccess?
+  /// The use of the harness's CLI it was made under, which the process takes over.
+  var use: CLIUpdates.Use?
 
   /// The name Woven gives itself to an agent.
   static let clientName = wovenClientName
@@ -75,7 +77,7 @@ struct ACPRuntime: Runtime {
   let kind: RuntimeKind
   let profile: @Sendable (RuntimeStart) async throws -> ACPProfile
   let statusCheck: @Sendable () async -> RuntimeStatus
-  let installer: @Sendable () async throws -> Void
+  let installer: @Sendable (RuntimeInstall) async throws -> Void
   /// Removes a session opened only to read what the runtime offers from the
   /// runtime's own history, once it has ended; nil for one that keeps none
   /// before a first turn.
@@ -93,7 +95,8 @@ struct ACPRuntime: Runtime {
   }
 
   func status() async -> RuntimeStatus { await statusCheck() }
-  func install() async throws { try await installer() }
+  func install() async throws { try await installer(RuntimeInstall()) }
+  func install(_ request: RuntimeInstall) async throws { try await installer(request) }
 }
 
 /// JSON-RPC over one child process: requests with replies, and everything
@@ -243,7 +246,7 @@ final class ACPSession: UpdatableSession, @unchecked Sendable {
   static func open(profile: ACPProfile, start: RuntimeStart) async throws -> ACPSession {
     let files = profile.launchFiles?()
     let child = try ChildProcess(executable: profile.executable, arguments: profile.arguments, directory: start.directory,
-                                 environment: profile.environment, logFile: profile.logFile)
+                                 environment: profile.environment, logFile: profile.logFile, use: profile.use)
     let connection = ACPConnection(child: child)
     let (events, emit) = AsyncStream<RuntimeEvent>.makeStream()
     let state = ACPState(connection: connection, profile: profile, emit: emit, directory: start.directory)

@@ -329,6 +329,14 @@ private func converted() throws -> [String: String] {
   let stubborn = try start("trap '' TERM; while :; do sleep 0.1; done", config)
   let other = try start("while :; do sleep 0.1; done", folder.appendingPathComponent("channels-runtime/config.json").path)
   defer { other.terminate() }
+  #if os(Linux)
+  // A shell whose one script only ends with that text.
+  let shell = Process()
+  shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+  shell.arguments = ["-c", "while :; do sleep 0.1; done # --config " + config]
+  try shell.run()
+  defer { shell.terminate() }
+  #endif
 
   stopRuntimes(configuredBy: config)
   polite.waitUntilExit()
@@ -336,4 +344,21 @@ private func converted() throws -> [String: String] {
   #expect(polite.terminationReason == .uncaughtSignal && polite.terminationStatus == SIGTERM)
   #expect(stubborn.terminationReason == .uncaughtSignal && stubborn.terminationStatus == SIGKILL)
   #expect(other.isRunning)
+  #if os(Linux)
+  #expect(shell.isRunning)
+  #endif
+}
+
+/// Linux lists a process's arguments apart, and a runtime is told by its last
+/// two: text that only ends like them is another person's process to leave alone.
+@Test func aRuntimeIsToldByItsWholeArguments() {
+  let config = "/data of mine/channels-runtime/config.json"
+  func matches(_ arguments: String...) -> Bool { commandLine(Data(arguments.map { $0 + "\0" }.joined().utf8), configures: config) }
+  #expect(matches("node", "cli.ts", "serve", "--config", config))
+  #expect(commandLine(Data("node\0--config\0\(config)".utf8), configures: config))
+  #expect(!matches("sh", "-c", "node cli.ts serve --config " + config))
+  #expect(!matches("sh", "-c", "tail", "serve --config", config))
+  #expect(!matches("node", "--config", config, ""))
+  #expect(!matches("node", "--config", "/another" + config))
+  #expect(!matches() && !matches(config))
 }

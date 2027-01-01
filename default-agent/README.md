@@ -24,12 +24,14 @@ it owns, and speaks ACP to it over newline-delimited JSON-RPC on stdio.
   session's MCP servers. Compaction is the SDK's own.
 
 `node src/main.mjs --control` answers one JSON line: `providers`, `models`,
-`limits` (Claude Code's), a local model server check, or `update-sdk`, which installs the latest SDK packages under
-`$WOVEN_PI_DATA/sdk` for sessions started afterwards.
+`limits` (Claude Code's), or a local model server check.
+
+The SDK is the one `package-lock.json` records. It ships with Woven Matter, which
+the channels share it with, and changes only with a release.
 
 | File | What it does |
 | --- | --- |
-| `src/main.mjs` | Entry point; picks up an updated SDK before anything loads it. |
+| `src/main.mjs` | Entry point. |
 | `src/agent.mjs` | The ACP methods. |
 | `src/session.mjs` | One session: storage, harness, prompt, options. |
 | `src/projection.mjs` | Conversation changes as `session/update`s. |

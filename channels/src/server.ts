@@ -91,7 +91,6 @@ export type ChannelMoves = {
 
 export type ChannelServer = {
   readonly socket: string;
-  idleCheckpoint(): () => boolean;
   /** Tell every client the channel list changed. */
   channelsChanged(): void;
   /** Tell every client a channel's thread list changed. */
@@ -240,9 +239,7 @@ class Connection {
     this.#socket = socket;
     this.#server = server;
     socket.on("message", (data, isBinary) => {
-      server.received++;
-      server.requests++;
-      void this.#onMessage(data, isBinary).finally(() => { server.requests--; });
+      void this.#onMessage(data, isBinary);
     });
     socket.on("close", () => void this.dispose());
     // A message that breaks the protocol closes this connection; unhandled, it would end the runtime.
@@ -834,8 +831,6 @@ class Server {
   readonly manager: ChannelManager;
   readonly host: HostLink;
   readonly settings: SettingsService | undefined;
-  requests = 0;
-  received = 0;
   readonly connections = new Set<Connection>();
   readonly #deliveries = new Map<string, Promise<unknown>>();
   readonly #sending = new Set<{ readonly timer: string; readonly deliveryId: string; readonly expiresAt: number }>();
@@ -903,11 +898,6 @@ export async function startServer(options: ChannelServerOptions): Promise<Channe
 
   return {
     socket: options.socket,
-    idleCheckpoint() {
-      const before = state.received;
-      const idle = state.requests === 0;
-      return () => idle && state.received === before;
-    },
     channelsChanged: () => state.broadcast({ type: "channels.changed" }),
     threadsChanged: (channelId) => state.threadsChanged(channelId),
     memoryChanged: (channelId) => state.memoryChanged(channelId),

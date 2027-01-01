@@ -143,7 +143,11 @@ when an intentional design change is accepted.
     closed row shows only its name, its Woven Matter or Woven server version,
     **Channels** on each machine that runs channels, and a status; it has no Update
     button. Opened, it lists "Update everything on this machine", "Update just
-    Woven Matter", then each harness, each with its own **Update**. Channels never
+    Woven Matter", then each harness, each with its own **Update**. A harness
+    installed with Homebrew or npm says so after its version, and Pi Durable
+    says "Managed by Woven Matter". One Woven Matter can't update says how to
+    update it in place of the button, with "Update by hand" when a newer release
+    is known. Channels never
     show a version of their own; they update with Woven Matter on their machine.
   - **Updates run side by side:** starting one never disables the others. Only
     the rows an update covers show "Updating…"; a button whose parts are all
@@ -352,6 +356,11 @@ when an intentional design change is accepted.
   New devices offer skippable, reopenable setup with only Pi Durable
   selected by default. Installs run each vendor's official installer with no review
   step; the only question is **Replace OpenCode 1?** when OpenCode 2 would replace it.
+- **Software ownership:** each Software row says whose each part is, one line
+  each: "Codex CLI is yours, installed with Homebrew at …", "Codex ACP adapter is
+  managed by Woven Matter." Name the installer only when it is proven. Give the
+  command to run when Woven Matter can't update a CLI or check for its updates.
+  A CLI without what Woven Matter runs it through says so there as an error.
 - **Chat defaults:** use Defaults for new chats on every harness page. Group
   thinking level and permissions together, with one short explanation.
 - **Agent pages:** one page with no area switcher: the harness's account ("Codex
@@ -361,12 +370,10 @@ when an intentional design change is accepted.
   change credential selection. Pi Durable uses the sign-ins of the machine it runs on,
   managed in Subscriptions & API Keys; show their labels. Never show
   key/token values or infer names that a harness does not expose.
-- **Pi Durable updates:** use the same compact Software row as other harnesses:
-  embedded SDK versions on one summary line, installed status, and one Check for
-  updates / Update action per device. Update all outdated components in one staged activation. Shared scope
-  lists local and remote installations; an individual scope shows that installation.
-  Keep progress and errors with their device and preserve operation state when
-  a remote row is collapsed.
+- **Pi Durable software:** use the same compact Software row as other harnesses:
+  the SDK version on one summary line and Included with Woven Matter as its
+  status. It has no install or update action. Shared scope lists every device;
+  an individual scope shows that one. Keep errors with their device.
 - **Settings disclosures:** use `SettingsDisclosureGroupStyle` throughout settings
   editors so the chevron, label, and remaining header width all toggle expansion.
   `SettingsPage` supplies this by default; standalone settings sheets apply it

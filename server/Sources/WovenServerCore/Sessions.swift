@@ -470,18 +470,38 @@ package actor SessionManager {
     return discoveries[kind]?.reading
   }
 
+  /// Runtimes being replaced now, and those being read for their options,
+  /// which starts the CLI outside any chat. The two never overlap.
+  private var replacing: Set<RuntimeKind> = []
+  private var probing: Set<RuntimeKind> = []
   private nonisolated let installing = Mutex<Set<RuntimeKind>>([])
   package nonisolated var isInstalling: Bool { installing.withLock { !$0.isEmpty } }
 
   /// The installer finishing does not yet make the changed lists available.
   /// Wait for a read begun after the installation, even if one was in flight.
-  func install(_ runtime: any Runtime) async throws -> RuntimeStatus {
+  func install(_ runtime: any Runtime, intent: InstallRuntime.Intent? = nil,
+               installation: RuntimeInstallation.Identity? = nil) async throws -> RuntimeStatus {
     let kind = runtime.kind
     guard !closing, installing.withLock({ $0.insert(kind).inserted }) else {
       throw ProtocolError(.busy, "This harness is already being installed or the server is stopping.")
     }
     defer { _ = installing.withLock { $0.remove(kind) } }
-    try await runtime.install()
+    replacing.insert(kind)
+    defer { replacing.remove(kind) }
+    for _ in 0..<900 where probing.contains(kind) { try? await Task.sleep(for: .milliseconds(100)) }
+    guard !probing.contains(kind) else { throw ProtocolError(.busy, "This harness is still being checked. Try again in a moment.") }
+    do {
+      try await runtime.install(RuntimeInstall(intent: intent, installation: installation,
+                                               release: { [weak self] in await self?.release(kind) ?? 0 }))
+    } catch {
+      // An updater that failed may still have replaced the CLI. One refused because the CLI is in use replaced nothing.
+      if (error as? ProtocolError)?.code != .busy {
+        installed(kind)
+        credentialsChanged(kind)
+      }
+      throw error
+    }
+    replacing.remove(kind)
     installed(kind)
     readAgain(kind, checkLocalServers: false)
     if [.claudeCode, .codex, .grokBuild].contains(kind) { readAgain(.piDurable, checkLocalServers: false) }
@@ -492,6 +512,21 @@ package actor SessionManager {
     // Catalog errors are reported independently. Retrying an already
     // successful SDK installation cannot repair an offline provider.
     return status
+  }
+
+  /// Ends the idle processes of a runtime whose CLI is about to be replaced.
+  /// With any session at work nothing is ended. Returns how many are.
+  private func release(_ kind: RuntimeKind) async -> Int {
+    let hosts = Array(hosts.values)
+    var working = 0
+    for host in hosts where await host.runtimeKind == kind {
+      if await host.isRunning { working += 1 }
+    }
+    guard working == 0 else { return working }
+    return await withTaskGroup(of: Bool.self) { group in
+      for host in hosts { group.addTask { await host.release(kind) } }
+      return await group.reduce(0) { $0 + ($1 ? 0 : 1) }
+    }
   }
 
   /// A CLI, adapter, account or SDK can change outside Woven Matter.
@@ -526,8 +561,15 @@ package actor SessionManager {
     while !Task.isCancelled, !(await settled()), ContinuousClock.now < deadline {
       try? await Task.sleep(for: .milliseconds(500))
     }
-    while !Task.isCancelled, let checkServers = discoveries[kind]?.requested {
+    while !Task.isCancelled, discoveries[kind]?.requested != nil {
+      if replacing.contains(kind) {
+        try? await Task.sleep(for: .milliseconds(100))
+        continue
+      }
+      let checkServers = discoveries[kind]?.requested == true
       discoveries[kind]?.requested = nil
+      probing.insert(kind)
+      defer { probing.remove(kind) }
       let status = await runtime.status()
       discoveries[kind]?.status = status
       let available = status.installed && status.signedIn != false
@@ -2972,12 +3014,31 @@ package actor SessionHost: SecretKeeper {
     if runtime.kind == kind { await retireIfIdle() }
   }
 
+  /// Its harness's CLI is about to be replaced. An idle process ends, and the
+  /// next message resumes its native session. False while the session works,
+  /// also beyond its turn, or is starting. A lane held for long is a session
+  /// at work: it may hold it until the update is over, so it is not waited for.
+  package func release(_ kind: RuntimeKind) async -> Bool {
+    guard runtime.kind == kind else { return true }
+    for _ in 0..<30 where busy { try? await Task.sleep(for: .milliseconds(100)) }
+    guard !busy else { return false }
+    await enter()
+    defer { leave() }
+    guard runtime.kind == kind else { return true }
+    guard run != .running, opening == nil else { return false }
+    guard live is any UpdatableSession else { return true }
+    await retireIfIdle(replacing: true)
+    return live == nil
+  }
+
   /// Under the session lane. Defer to the next interaction if the process
   /// still owns work, including work that continues beyond a turn boundary.
-  private func retireIfIdle() async {
+  /// Only an outdated process is retired, unless its files are about to be
+  /// replaced.
+  private func retireIfIdle(replacing: Bool = false) async {
     guard run == .idle, !closed, !moving, pendingMove == nil, prompts.isEmpty,
           inProgress.isEmpty, pending.isEmpty, changesInFlight == 0, let process = live as? any UpdatableSession,
-          process.outdated, let agents = try? await library.subagents(of: sessionID),
+          replacing || process.outdated, let agents = try? await library.subagents(of: sessionID),
           !agents.contains(where: { $0.working || $0.waitingOnSubagents }),
           await process.idleForUpdate() else { return }
     retiredHandle = process.nativeHandle

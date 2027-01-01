@@ -50,6 +50,12 @@ These hold everywhere. A change that breaks one is wrong even if it works.
     below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
+12. Woven Matter's own software comes only with Woven Matter: the Pi Durable SDK,
+    the ACP adapters and every other package Node runs are the ones locked,
+    audited and shipped with the release, and an installed machine never installs or
+    updates a package. The harness CLIs are the person's own: none ships, and
+    only the person asks for one to be installed, with its vendor's installer,
+    or updated, with whatever owns it.
 
 ## Layout
 
@@ -61,14 +67,16 @@ These hold everywhere. A change that breaks one is wrong even if it works.
 | `app/` | The Mac UI, and the entry point that starts the server from the signed app. | `protocol/`; `server/` only at that entry point |
 | `default-agent/` | Pi Durable, run by the server as a Node child process. | |
 | `channels/` | The channel runtime, run by the server as a Node child process. | |
-| `harnesses/` | The harness catalog and adapters. | |
+| `adapters/` | The locked ACP adapters for Codex and Claude Code, run by the server as Node child processes. | |
+| `harnesses/` | The harness catalog and what wraps the CLIs. | |
 | `ios/` | The iPhone and iPad app: the UI, and the host that runs the server's core and Pi Durable in the app. | `protocol/`; `library/` and the server's core only in that host |
 
 The build enforces the dependency column. View code cannot reach the library
 because nothing it can import exposes it; on a device only the in-app host
 (`ios/Sources/WovenDevice/`) imports the library and the core.
 
-Node runs Pi Durable, channels and adapter tools. The server is Swift.
+Node runs Pi Durable, channels and the ACP adapters. It ships without npm.
+The server is Swift.
 
 ## Machines
 
@@ -119,11 +127,18 @@ its **folder** too.
 On Linux the server is a systemd user unit, `woven-server`, installed over SSH
 with everything under `~/.local/share/woven-server`. The Mac sends the static
 `woven-server` for that machine's architecture with its own copy of Pi Durable,
-the channel runtime and the harness files in one archive. The Mac bundles only its own
+the channel runtime, the ACP adapters and the harness files in one archive. The Mac bundles only its own
 Chromium. Linux downloads Node from nodejs.org and Chrome Headless Shell
 for its architecture from Playwright's CDN. It verifies both SHA-256 hashes
 against the Mac's records and downloads each again only when its version
-changes. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+changes. Each release carries its own Node, in `release/node`: only Node itself
+from that archive, never its npm. The service's search path is the account's own
+and then `release/commands`, which holds Node and nothing else of Woven's.
+Earlier releases kept Node with its npm in `node/`. An install reads that folder
+only to link the commands someone installed there into `release/commands`, without
+any Node or package manager. It changes and removes nothing in it. Updating such a command later, which the
+person asks for, uses the account's own npm and Node, never those in such a folder,
+whichever instance's it is or whatever links there; without an npm the person is told how to. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
 The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to
@@ -396,9 +411,11 @@ the chat had before is kept in `earlier_native_sessions`. The runtimes are
 Codex, Claude Code, Grok Build, OpenCode, Pi Durable and channels. All six sit
 behind one adapter interface in the server and are treated alike:
 
-- Codex and Claude Code run behind ACP adapters. The server installs an
-  adapter by itself, with the npm bundled beside it, as soon as it finds that
-  CLI without one. Installing an adapter never installs or updates the CLI.
+- Codex and Claude Code run behind ACP adapters, which ship with the server
+  (`adapters/`) and drive the person's own CLI. Node runs an adapter by its
+  full path. A harness is ready as soon as its CLI is there.
+- Nothing reads an adapter or a Pi Durable SDK from the data folder, where
+  earlier releases downloaded them, newer or not. They stay there, unused.
 - Codex on a Mac loads its own desktop plugins from its usual Codex home.
   In Mac chats, `harnesses/codex-app-server.sh` runs the installed CLI.
   Its output filter presents Computer Use app approvals as separate requests
@@ -409,13 +426,62 @@ behind one adapter interface in the server and are treated alike:
 - The runtime keeps its own native log, in its own storage, in its own format.
   Pi Durable and channels use their SDK's stock SQLite storage in their own files.
 - The server keeps the runtime's process alive between turns, as a terminal
-  would. It does not stop and replay it after each turn. After a CLI,
-  adapter or SDK changes, the server retires the old process only when
+  would. It does not stop and replay it after each turn. After a CLI
+  changes, the server retires the old process only when
   idle, checking again at turn end and before the next input or settings
   change. Work left running, questions, tools and subagents defer this.
   The next interaction loads the same native session with its saved
   choices. If that fails, the interaction fails explicitly. OpenCode
   shares a process per installation while older sessions finish.
+- The CLIs are the person's; adapters, Pi Durable and channels are Woven's.
+  The server installs a missing CLI with its vendor's installer and updates
+  one that is there only when the person asks. A request that does not say it
+  is an update installs, and installing leaves a CLI that is there alone. The
+  server reads who owns the CLI its sessions run from where that command's
+  links lead and from the package manager's own records (`CLIInstallation`),
+  and runs that owner's updater on that installation alone: the vendor's,
+  Homebrew's or npm's. Homebrew owns it only with a readable receipt and a
+  package that put this command in place. Anything the server cannot prove it
+  leaves alone and says how to update by hand. The newest release is the one
+  published where that owner gets it, on the channel the installation
+  follows; when either is not certain, it is unknown, never "up to date", and
+  there is no update. That goes for settings that are there and can't be
+  followed, and for a `--version` that does not print the provider's own version
+  on its standard output. A release that was looked up belongs to the installation
+  it was looked up for, and an update names that installation: another owner,
+  place or channel needs a new check. What the app knows of a machine's CLIs counts
+  for the connection it was read over: after a reconnect, where another release may
+  answer, it is read again before the app asks for an install or an update.
+- A server says that it follows an install's or update's intent
+  (`RuntimeStatus.followsIntent`). The app asks one that does not, which is of
+  an earlier release, for neither, and says to update Woven Matter there first.
+- Whether a CLI can serve Woven Matter comes from the CLI itself: its own help
+  without what the catalog's `needs` names, or its own error that it does not
+  know it. Any other failure proves nothing and is not remembered.
+- A CLI is shared: by sessions, by Pi Durable and channels, which run Claude
+  Code themselves, by other Woven servers on the machine and by the person's
+  terminals. Whatever of Woven Matter's starts a CLI, a version check included,
+  first leaves a use of it in a folder all the user's servers share
+  (`CLIUpdates`), then looks for an update's mark, and keeps the use until the
+  process has ended. An update (`CLIMaintenance`) leaves its mark first, then
+  looks for uses, so one of the two always sees the other. Only starts wait,
+  and they hold nothing while they do; a request given up on stops waiting. The
+  updater is given none of the server's open files or connections (`woven_launch`),
+  and is not started where the system can't keep them from it. It
+  runs in a process group of its own, which has a mark too, for as long
+  as anything in it runs. On Linux what has ended and only waits for its parent
+  to ask, which a container's first process may never do, does not count
+  (`ProcessLife`); what can't be told does. So the CLI stays held when the server dies
+  in the middle, and a time limit ends the whole group before the update is
+  said to have failed. An update lets the idle sessions'
+  processes go. It is refused, having changed nothing, while a use is left or
+  while another program runs from the files it would replace, such as a
+  terminal's, also as a script Node runs. When the CLI is a script itself, a
+  Node that hides what it runs counts as running it. Only Codex's own installer keeps the files of what
+  still runs, so only its installation skips that last look.
+- The installation is read again right before its updater runs, and with its
+  version afterwards. An update that ends below the newest release, goes back,
+  leaves the CLI unable to run, or changes which one is found, is a failure.
 - While a turn runs, the server streams text and tool activity to subscribed
   clients as it arrives.
 - A message sent while a turn runs steers that turn: it goes to the runtime
@@ -587,8 +653,7 @@ behind one adapter interface in the server and are treated alike:
   A draft follows its machine’s options across changes and reconnections. Shared
   settings provide initial choices until the machine answers. Discovery seeds
   last-used choices only where there are none.
-- Pi Durable uses the separately installed SDK when it is newer than the one
-  in the app. Each session keeps the SDK it started with.
+- Pi Durable and channels use the SDK that ships with the server, and no other.
 
 When the owning machine is unreachable, the session shows its saved items and
 sending is disabled.

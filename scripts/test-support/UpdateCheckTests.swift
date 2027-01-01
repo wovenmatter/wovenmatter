@@ -3,13 +3,20 @@
 @main
 struct UpdateCheckTests {
     static func main() {
-        let inventory = UpdateCheck(checked: false, installed: "1.0", latest: nil, updateAvailable: false)
-        let failed = UpdateCheck(checked: true, installed: "1.0", latest: nil, updateAvailable: false)
-        let unknown = UpdateCheck(checked: true, installed: nil, latest: "1.0", updateAvailable: false)
-        let current = UpdateCheck(checked: true, installed: "1.0", latest: "1.0", updateAvailable: false)
-        let newer = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true)
+        let inventory = UpdateCheck(checked: false, installed: "1.0", latest: nil, updateAvailable: false, canUpdate: true)
+        let failed = UpdateCheck(checked: true, installed: "1.0", latest: nil, updateAvailable: false, canUpdate: true)
+        let unknown = UpdateCheck(checked: true, installed: nil, latest: "1.0", updateAvailable: false, canUpdate: true)
+        let current = UpdateCheck(checked: true, installed: "1.0", latest: "1.0", updateAvailable: false, canUpdate: true)
+        let newer = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true, canUpdate: true)
         precondition(inventory == .notChecked && failed == .unavailable && unknown == .unavailable)
         precondition(current == .current && newer == .available)
+        // A newer release Woven Matter can't install is never offered as an update, nor called current.
+        let byHand = UpdateCheck(checked: true, installed: "1.0", latest: "1.1", updateAvailable: true, canUpdate: false)
+        precondition(byHand == .manual)
+        precondition(UpdateCheck(checked: true, installed: "1.1", latest: "1.1", updateAvailable: false, canUpdate: false) == .current)
+        precondition(UpdateCheck.summary([current, byHand]) == .manual)
+        precondition(UpdateCheck.summary([byHand, newer]) == .available)
+        precondition(UpdateCheck.summary([byHand, failed]) == .unavailable)
         precondition(UpdateCheck.summary([]) == .notChecked)
         precondition(UpdateCheck.harnesses(nil, checking: false, checked: false, unavailable: false) == .notChecked)
         precondition(UpdateCheck.harnesses([], checking: false, checked: false, unavailable: false) == .notChecked)
@@ -29,6 +36,18 @@ struct UpdateCheckTests {
         precondition(UpdateCheck.canReuse(age: 29, unavailable: false))
         precondition(!UpdateCheck.canReuse(age: 30, unavailable: false))
         precondition(!UpdateCheck.canReuse(age: 10, unavailable: true))
+
+        // A release found for one installation is no update of the one that took its place.
+        struct Installation: Hashable { var owner: String, path: String, channel: String? }
+        let vendor = Installation(owner: "vendor", path: "/bin/claude", channel: "latest")
+        let found = UpdateCheck.Release(version: "1.1", installation: vendor)
+        precondition(found.covers(vendor))
+        for other in [Installation(owner: "npm", path: "/bin/claude", channel: "latest"),
+                      Installation(owner: "vendor", path: "/opt/bin/claude", channel: "latest"),
+                      Installation(owner: "vendor", path: "/bin/claude", channel: "stable")] {
+            precondition(!found.covers(other))
+        }
+        precondition(!found.covers(nil) && UpdateCheck.Release<Installation>(version: "1.1", installation: nil).covers(nil))
 
         struct Status: Equatable { let kind: String, version: String }
         let old = Status(kind: "codex", version: "1.0")

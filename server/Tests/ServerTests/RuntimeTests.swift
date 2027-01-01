@@ -42,7 +42,7 @@ private func fakeRuntime(store: URL, kind: RuntimeKind = .codex, capabilities: J
                              environment: environment(start).merging(["FAKE_ACP_STORE": store.path]) { $1 })
     if let capabilities { profile.clientCapabilities = capabilities }
     return profile
-  }, statusCheck: { RuntimeStatus(runtime: kind, name: "Fake", installed: true) }, installer: {})
+  }, statusCheck: { RuntimeStatus(runtime: kind, name: "Fake", installed: true) }, installer: { _ in })
 }
 
 private struct TestMachine {
@@ -957,7 +957,7 @@ func updatedHarnessWaitsForApprovalThenResumesWithoutReplayingOrReplacingHistory
   let runtime = ACPRuntime(kind: .codex, profile: { _ in
     ACPProfile(kind: .codex, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path],
                launchFiles: { RuntimeFiles([marker.path]) })
-  }, statusCheck: { RuntimeStatus(runtime: .codex, name: "Fake", installed: true) }, installer: {})
+  }, statusCheck: { RuntimeStatus(runtime: .codex, name: "Fake", installed: true) }, installer: { _ in })
   let machine = try await TestMachine.start(runtime: runtime)
   defer { machine.server.stopLater() }
   let client = try await machine.connect()
@@ -996,6 +996,71 @@ func updatedHarnessWaitsForApprovalThenResumesWithoutReplayingOrReplacingHistory
   #expect(refused?.code == .nativeSessionGone)
   #expect(try await machine.server.library.nativeSession(for: chat.id)?.handle == handle)
   #expect(assistantTexts(try await client.call(SessionItems(sessionID: chat.id))) == replies)
+}
+
+/// The window in which a CLI is replaced: a session at work refuses it and
+/// keeps its process, an idle one lets its process go and resumes the same
+/// native session, and a message sent meanwhile starts only once it is over.
+@Test(.timeLimit(.minutes(1)))
+func anUpdateNeverReplacesACLIUnderWorkAndHoldsNewStarts() async throws {
+  let store = FileManager.default.temporaryDirectory.appendingPathComponent("held-acp-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: store) }
+  let executable = try fakeAgent(), updates = CLIUpdates(folder: store.appendingPathComponent("shared/updates"))
+  let gate = StandInRuntime.Gate()
+  let replaced = Mutex(0)
+  let runtime = ACPRuntime(kind: .codex, profile: { _ in
+    let use = try await updates.use("codex")
+    return ACPProfile(kind: .codex, executable: executable, arguments: [], environment: ["FAKE_ACP_STORE": store.path],
+                      launchFiles: { RuntimeFiles([executable]) }, use: use)
+  }, statusCheck: { RuntimeStatus(runtime: .codex, name: "Fake", installed: true) }, installer: { request in
+    let hold = try updates.begin("codex", name: "Codex")
+    defer { hold.end() }
+    guard await request.release() == 0 else { throw ProtocolError(.busy, "At work.") }
+    // The idle session's process gives up its use as it ends, and the message sent meanwhile takes none.
+    for _ in 0..<250 where updates.users("codex") != [] { try await Task.sleep(for: .milliseconds(20)) }
+    guard updates.users("codex") == [] else { throw ProtocolError(.busy, "In use.") }
+    await gate.wait()
+    guard updates.users("codex") == [] else { throw ProtocolError(.failed, "Started under the update.") }
+    replaced.withLock { $0 += 1 }
+  })
+  let machine = try await TestMachine.start(runtime: runtime)
+  defer { machine.server.stopLater() }
+  let client = try await machine.connect()
+  let chat = try await client.call(CreateSession(runtime: .codex, title: "Updating"))
+  try await turn(client, chat.id, "one")
+  let handle = try #require(try await machine.server.library.nativeSession(for: chat.id)?.handle)
+  #expect(updates.users("codex")?.isEmpty == false)
+
+  let subscription = try await client.subscribe(SubscribeSession(sessionID: chat.id))
+  _ = try await client.call(SendTurn(sessionID: chat.id, text: "needs permission"))
+  for try await event in subscription.events {
+    if case .awaiting(let prompt) = event {
+      let refused = await #expect(throws: ProtocolError.self) { try await client.call(InstallRuntime(runtime: .codex, intent: .update)) }
+      #expect(refused?.code == .busy && !updates.isUpdating("codex"))
+      _ = try await client.call(AnswerPrompt(sessionID: chat.id, promptID: prompt.id, answer: .option("allow")))
+    }
+    if event == .runState(.idle) { break }
+  }
+  try await client.unsubscribe(subscription.id)
+  #expect(replaced.withLock { $0 } == 0)
+
+  let other = try await machine.connect()
+  let update = Task { try await other.call(InstallRuntime(runtime: .codex, intent: .update)) }
+  while await gate.waiting == 0 { try await Task.sleep(for: .milliseconds(20)) }
+  #expect(updates.isUpdating("codex"))
+  let sent = Task { try await turn(client, chat.id, "three") }
+  try await Task.sleep(for: .milliseconds(700))
+  #expect(assistantTexts(try await other.call(SessionItems(sessionID: chat.id))).count == 2)
+  await gate.open()
+  #expect(try await update.value.isReady)
+  try await sent.value
+  #expect(replaced.withLock { $0 } == 1)
+  let replies = assistantTexts(try await client.call(SessionItems(sessionID: chat.id)))
+  let pids = replies.compactMap { $0.split(separator: " ").dropFirst().first }
+  try #require(pids.count == 3)
+  #expect(pids[0] == pids[1] && pids[1] != pids[2] && replies[2].hasSuffix("turn 3: three"))
+  #expect(try await machine.server.library.nativeSession(for: chat.id)?.handle == handle)
 }
 
 @Test func updateChecksDescendantsAndOrphansAndRequiresCompleteProcessRows() {

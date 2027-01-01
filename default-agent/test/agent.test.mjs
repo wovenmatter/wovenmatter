@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow } from '../src/claude.mjs';
+import { claudeExecutable, claudeModelName, claudeRequest, claudeStatus, claudeWindows, contextWindow, sdkQuery } from '../src/claude.mjs';
+import { runs, updating, useClaude } from '../src/claude-use.mjs';
 import { newestFirst } from '../src/models.mjs';
 import { startAgent } from './fixtures/client.mjs';
 
@@ -138,6 +140,110 @@ test('Claude runs the first executable claude on PATH, or says it is not install
   await chmod(join(installed, 'claude'), 0o755);
   assert.equal(claudeExecutable([none, plain, installed].join(delimiter)), join(installed, 'claude'));
   assert.throws(() => claudeExecutable([none, plain].join(delimiter)), { message: 'Claude Code is not installed on this machine.' });
+});
+
+test('a use of Claude Code shows while it lasts, and waits while a server here replaces it', async t => {
+  const { cwd } = await folders(t);
+  const folder = join(cwd, 'updates'), mark = join(folder, `claude.updating.${process.pid}.a`);
+  const uses = async () => (await readdir(folder)).filter(name => name.startsWith(`claude.use.${process.pid}.`));
+  const first = await useClaude({ folder }), second = await useClaude({ folder });
+  assert.equal((await uses()).length, 2);
+  first(); first();
+  assert.equal((await uses()).length, 1);
+  second();
+  await writeFile(mark, '');
+  process.env.WOVEN_CLI_UPDATES = folder;
+  t.after(() => { delete process.env.WOVEN_CLI_UPDATES; });
+  assert.deepEqual(await claudeStatus(), {});
+  let end;
+  const start = useClaude({ folder }).then(ended => { end = ended; });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(end, undefined);
+  // One that waits holds nothing the server would wait for.
+  assert.deepEqual(await uses(), []);
+  await rm(mark);
+  await start;
+  assert.equal((await uses()).length, 1);
+  end();
+  // A mark left by a server that is gone holds nothing.
+  for (const gone of ['999999999', '-999999999']) await writeFile(join(folder, `claude.updating.${gone}.a`), '');
+  (await useClaude({ folder }))();
+  // One nobody can be told from holds.
+  await writeFile(join(folder, 'claude.updating.someone'), '');
+  assert.deepEqual(await claudeStatus(), {});
+});
+
+// A process group that is there until the test ends, and one process that is not.
+function group(t) {
+  const child = spawn('/bin/sleep', ['20'], { detached: true, stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  return { id: child.pid, gone: spawnSync('/usr/bin/true').pid };
+}
+
+test('what has ended and only waits for its parent holds nothing, and what nobody can tell holds', async t => {
+  const { cwd } = await folders(t);
+  const { id } = group(t), proc = join(cwd, 'proc'), other = id + 1;
+  // As Linux lists them: each process's state, group and number of threads.
+  const list = async listed => {
+    await rm(proc, { recursive: true, force: true });
+    for (const [pid, state, of, threads] of [[1, 'S', 1, 1], ...listed]) {
+      for (let thread = 0; thread < threads; thread++) await mkdir(join(proc, `${pid}/task/${pid + thread}`), { recursive: true });
+      await writeFile(join(proc, `${pid}/stat`), `${pid} (a) S 1 (b) ${state} 1 ${of} 0 0`);
+    }
+  };
+  for (const [listed, one, all] of [
+    [[[id, 'Z', id, 1]], false, false],
+    [[[id, 'Z', id, 1], [other, 'Z', id, 1], [id + 2, 'S', 7, 1]], false, false],
+    [[[id, 'Z', id, 1], [other, 'S', id, 1]], false, true],
+    // Its first thread has ended and others go on.
+    [[[id, 'Z', id, 3]], true, true],
+    [[[id, 'S', id, 1]], true, true],
+    // It answers a signal and is not in the list.
+    [[[other, 'Z', 7, 1]], true, true],
+  ]) {
+    await list(listed);
+    assert.deepEqual([runs(id, proc), runs(-id, proc)], [one, all], JSON.stringify(listed));
+  }
+  // Where others' processes are hidden, and without any list.
+  await list([[id, 'Z', id, 1]]);
+  await rm(join(proc, '1'), { recursive: true });
+  assert.ok(runs(-id, proc) && runs(-id, join(proc, 'missing')));
+});
+
+test('a server that dies as it hands an update to its updater never frees Claude Code', async t => {
+  const { cwd } = await folders(t);
+  const { id, gone } = group(t), folder = join(cwd, 'updates');
+  await mkdir(folder);
+  const dead = `claude.updating.${gone}.a`, looks = [[dead], [dead, `claude.updating.-${id}.a`]];
+  // The updater's mark comes just after the first look.
+  assert.equal(updating(folder, () => looks.length > 1 ? looks.shift() : looks[0]), true);
+  assert.equal(updating(folder, () => [dead]), false);
+  for (const holder of ['-2147483648', '2147483648', '-99999999999999999999', '0', '1', '-1', '', 'x']) {
+    assert.equal(updating(folder, () => [`claude.updating.${holder}.a`]), true, holder);
+  }
+});
+
+test('a request given up on while Claude Code is replaced stops waiting and starts nothing', { timeout: 10000 }, async t => {
+  const { cwd } = await folders(t);
+  const folder = join(cwd, 'updates'), mark = join(folder, `claude.updating.${process.pid}.a`), ran = join(cwd, 'ran');
+  await mkdir(folder);
+  await writeFile(mark, '');
+  await writeFile(join(cwd, 'claude'), `#!/bin/sh\necho x >> '${ran}'\n`);
+  await chmod(join(cwd, 'claude'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = cwd + delimiter + path;
+  process.env.WOVEN_CLI_UPDATES = folder;
+  t.after(() => { delete process.env.WOVEN_CLI_UPDATES; process.env.PATH = path; });
+  const query = signal => sdkQuery({ prompt: (async function* () {})(), options: { cwd, abortController: signal } });
+  const waiting = new AbortController(), started = Date.now();
+  setTimeout(() => waiting.abort(), 300);
+  await assert.rejects(query(waiting), { name: 'AbortError' });
+  assert.ok(Date.now() - started < 2000);
+  // Nor does one begin that was given up on before, with nothing to wait for.
+  await rm(mark);
+  await assert.rejects(query(waiting), { name: 'AbortError' });
+  assert.deepEqual(await readdir(folder), []);
+  await assert.rejects(readFile(ran), { code: 'ENOENT' });
 });
 
 test("Claude's sign-in is what Claude Code reports: signed in, signed out, or no answer", async t => {

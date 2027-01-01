@@ -447,31 +447,25 @@ final class AgentSettingsStore {
 
     // MARK: Commands: Pi Durable SDK
 
-    /// Reads, checks or updates Pi Durable's SDK on that machine. Updating installs the
-    /// latest release for new sessions; running ones keep theirs.
-    func requestSDK(_ action: PiDurableSDKAction, on machineID: String) {
+    /// Reads the version of Pi Durable's SDK on that machine. It comes with Woven Matter.
+    func readSDK(on machineID: String) {
         guard let server = connectedServer(for: machineID) else {
             sdkStates[machineID, default: PiDurableSDKState()].error = error
             return
         }
         guard sdkStates[machineID]?.busy != true else { return }
-        sdkStates[machineID, default: PiDurableSDKState()].operation = action
+        sdkStates[machineID, default: PiDurableSDKState()].busy = true
         sdkStates[machineID]?.error = nil
         Task {
             do {
-                if action == .update { _ = try await server.call(InstallRuntime(runtime: .piDurable)) }
-                let status = try await server.call(ListRuntimes(checkForUpdates: true)).first { $0.runtime == .piDurable }
+                let status = try await server.call(ListRuntimes(checkForUpdates: false)).first { $0.runtime == .piDurable }
                 if status?.statusTimedOut == true { throw URLError(.timedOut) }
-                if status?.installed == true && status?.version == nil { throw URLError(.cannotParseResponse) }
-                sdkStates[machineID]?.status = status.map { status in
-                    PiDurableSDKStatus(sdks: [.init(id: "pi", name: "Pi Durable SDK", installedVersion: status.version,
-                                                    latestVersion: status.latestVersion, updateAvailable: status.updateAvailable,
-                                                    notice: status.detail, consistent: nil)], notice: nil)
-                }
+                sdkStates[machineID]?.version = status?.version
+                if status?.version == nil { sdkStates[machineID]?.error = status?.detail ?? "Pi Durable is not on this device." }
             } catch {
                 sdkStates[machineID]?.error = error.localizedDescription
             }
-            sdkStates[machineID]?.operation = nil
+            sdkStates[machineID]?.busy = false
         }
     }
 

@@ -193,31 +193,12 @@ enum DefaultAgentModelCatalog {
     }
 }
 
-/// The Pi Durable SDK installed on one machine.
-struct PiDurableSDKStatus: Hashable, Sendable {
-    struct SDK: Identifiable, Hashable, Sendable {
-        let id: String
-        let name: String
-        let installedVersion: String?
-        let latestVersion: String?
-        let updateAvailable: Bool
-        let notice: String?
-        let consistent: Bool?
-        var displayName: String { id == "pi" ? "Pi Durable SDK" : name }
-    }
-
-    let sdks: [SDK]
-    let notice: String?
-}
-
-enum PiDurableSDKAction: Hashable, Sendable { case status, check, update }
-
-/// SDK state for one machine, as Settings → Pi Durable → Software shows it.
+/// The Pi Durable SDK one machine's Woven Matter carries, as Settings → Pi Durable → Software shows it.
 struct PiDurableSDKState: Hashable, Sendable {
-    var status: PiDurableSDKStatus?
-    var operation: PiDurableSDKAction?
+    var version: String?
+    /// Why it cannot run there.
     var error: String?
-    var busy: Bool { operation != nil }
+    var busy = false
 }
 
 // MARK: - Defaults for new chats

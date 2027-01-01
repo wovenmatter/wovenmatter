@@ -17,7 +17,8 @@ Read the [architecture](docs/ARCHITECTURE.md) first.
 | `ios/` | [iPhone and iPad app](ios/README.md) |
 | `default-agent/` | Pi Durable, a Node child of the server |
 | `channels/` | Channel runtime, a Node child of the server |
-| `harnesses/` | The harness catalog and adapters |
+| `adapters/` | The locked ACP adapters for Codex and Claude Code |
+| `harnesses/` | The harness catalog and what wraps the CLIs |
 
 Build and launch a development instance:
 
@@ -41,8 +42,10 @@ never publish or notarize a release. Follow the
 - Do not include credentials, provider transcripts, personal paths, private
   hosts, generated build products, or proprietary assets.
 - Keep the Mac app useful on its own, without a Linux machine or another Mac.
-- Do not bundle third-party harness CLIs or ACP adapters. Settings installs
-  them, or uses the installations people already have.
+- Do not bundle third-party harness CLIs. Settings installs them, or uses the
+  installations people already have. The ACP adapters are bundled from
+  `adapters/package-lock.json`, without the CLI builds their packages offer.
+- Installed machines install no packages: add one to a lockfile here instead.
 - Follow the [dependency policy](docs/DEPENDENCIES.md) for any new or updated
   dependency, and record new third-party code or assets in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
@@ -54,7 +57,7 @@ scripts/test-changes.sh
 ```
 
 It checks the tree and tests the server (including the library and protocol),
-Pi Durable and channels. Macs also build the iOS server core and run iOS
+Pi Durable, channels and the ACP adapters. Macs also build the iOS server core and run iOS
 package tests. Use deterministic stand-ins without provider credentials or
 model calls. Keep one test per critical behavior.
 

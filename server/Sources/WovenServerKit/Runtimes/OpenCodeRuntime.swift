@@ -32,6 +32,8 @@ public final class OpenCodeRuntime: Runtime {
   }
 
   public func open(_ start: RuntimeStart) async throws -> any RuntimeSession {
+    guard let harness else { throw RuntimeError.failed("OpenCode is not in the harness catalog.") }
+    let use = try await maintenance.use(harness)
     guard let executable else { throw RuntimeError.failed("OpenCode is not installed.") }
     let files = RuntimeFiles([executable.path])
     let host = current.withLock { current in
@@ -40,7 +42,7 @@ public final class OpenCodeRuntime: Runtime {
       current = (files, host)
       return host
     }
-    let (client, generation) = try await host.acquire(executable: executable, tools: start.tools)
+    let (client, generation) = try await host.acquire(executable: executable, tools: start.tools, use: use)
     do {
       let handle: String
       if let resumed = start.nativeHandle {
@@ -90,13 +92,13 @@ public final class OpenCodeRuntime: Runtime {
   }
 
   public func status() async -> RuntimeStatus {
+    guard let harness, let use = try? await maintenance.use(harness) else { return CLIMaintenance.beingChanged(kind, "OpenCode") }
+    defer { use.end() }
     guard let executable else {
       return RuntimeStatus(runtime: kind, name: "OpenCode", installed: false, detail: "OpenCode is not installed.")
     }
-    let version = (try? await Self.run(executable, ["--version"]))
-      .map { String(decoding: $0.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
-      .map { $0.replacingOccurrences(of: "opencode ", with: "") }
-      .map { $0.hasPrefix("v") ? String($0.dropFirst()) : $0 }
+    let reported = try? await Self.run(executable, ["--version"])
+    let version = reported.flatMap { $0.status == 0 ? versionNumber(String(decoding: $0.output, as: UTF8.self), of: harness) : nil }
     // A private server answers, so the person's background service is not started.
     var signedIn: Bool?
     var accounts: [RuntimeAccount] = []
@@ -116,37 +118,38 @@ public final class OpenCodeRuntime: Runtime {
         }
       }
     }
-    return RuntimeStatus(runtime: kind, name: "OpenCode", installed: true, version: version, signedIn: signedIn, accounts: accounts)
+    var status = RuntimeStatus(runtime: kind, name: "OpenCode", installed: true, version: version, signedIn: signedIn, accounts: accounts)
+    await maintenance.describe(&status, harness, at: executable.path)
+    return status
   }
 
-  public func install() async throws {
-    let result: (status: Int32, output: Data)
-    if let executable {
-      result = try await Self.run(executable, ["upgrade"], mergeErrors: true, timeout: .seconds(600))
-    } else {
-      result = try await Self.run(URL(fileURLWithPath: "/bin/bash"), ["-c", "curl -fsSL https://opencode.ai/v2/install | bash"],
-                                  mergeErrors: true, timeout: .seconds(600))
-    }
-    guard result.status == 0 else {
-      let tail = String(decoding: result.output.suffix(2_000), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      throw RuntimeError.failed(tail.isEmpty ? "OpenCode's installer failed." : tail)
-    }
+  public func install() async throws { try await install(RuntimeInstall()) }
+
+  public func install(_ request: RuntimeInstall) async throws {
+    guard let harness else { throw RuntimeError.failed("OpenCode is not in the harness catalog.") }
+    try await maintenance.carryOut(harness, request)
   }
 
-  /// The explicit path, OpenCode's own install folder, or `opencode` on the PATH.
-  private var executable: URL? {
+  private var harness: Harness? { Harness.named(kind) }
+
+  private var maintenance: CLIMaintenance {
+    CLIMaintenance().finding { [explicitExecutable] _ in Self.find(explicitExecutable) }
+  }
+
+  private var executable: URL? { Self.find(explicitExecutable).map { URL(fileURLWithPath: $0) } }
+
+  /// The explicit path, OpenCode's own install folder, or `opencode` on the search path.
+  static func find(_ explicit: URL? = nil) -> String? {
     let home = FileManager.default.homeDirectoryForCurrentUser
-    let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
-      .map { URL(fileURLWithPath: String($0)).appending(path: "opencode") }
-    let candidates = [explicitExecutable].compactMap { $0 } + [home.appending(path: ".opencode/bin/opencode")] + path
-    return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    return [explicit, home.appending(path: ".opencode/bin/opencode")].compactMap { $0?.path }
+      .first { FileManager.default.isExecutableFile(atPath: $0) } ?? ChildProcess.find("opencode")
   }
 
   /// Runs a command to its end and returns its exit status and output.
   static func run(_ executable: URL, _ arguments: [String], environment: [String: String] = [:], mergeErrors: Bool = false,
                   timeout: Duration = .seconds(30)) async throws -> (status: Int32, output: Data) {
     let result = await ChildProcess.run(executable.path, arguments, environment: environment, mergeErrors: mergeErrors,
-                                        timeout: timeout)
+                                        leads: true, timeout: timeout)
     return (result.status, Data(result.output.utf8))
   }
 }
@@ -213,14 +216,15 @@ actor OpenCodeHost {
   }
 
   /// The running server, started if there is none; the caller is one more
-  /// user until it calls `release`.
-  func acquire(executable: URL, tools: ToolAccess? = nil) async throws -> (OpenCodeClient, Int) {
+  /// user until it calls `release`. One that starts takes over `use`, the
+  /// caller's of OpenCode, until it has ended.
+  func acquire(executable: URL, tools: ToolAccess? = nil, use: CLIUpdates.Use? = nil) async throws -> (OpenCodeClient, Int) {
     if let tools { self.tools = tools }
     if let server, starting == nil {
       users += 1
       return (server.client, server.generation)
     }
-    let task = starting ?? Task { try await start(executable: executable) }
+    let task = starting ?? Task { try await start(executable: executable, use: use) }
     starting = task
     defer { starting = nil }
     let started = try await task.value
@@ -269,7 +273,7 @@ actor OpenCodeHost {
     }
   }
 
-  private func start(executable: URL) async throws -> Server {
+  private func start(executable: URL, use: CLIUpdates.Use?) async throws -> Server {
     try FileManager.default.createDirectory(at: folder.appending(path: "state"), withIntermediateDirectories: true)
     let log = folder.appending(path: "server.log")
     FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -291,6 +295,7 @@ actor OpenCodeHost {
     let errors = try FileHandle(forWritingTo: log)
     process.standardError = errors
     process.terminationHandler = { [weak self] _ in
+      use?.end()
       Task { await self?.exited(generation: current) }
     }
     defer { try? errors.close() }

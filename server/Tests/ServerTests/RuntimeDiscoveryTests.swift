@@ -101,7 +101,7 @@ func aSlowRuntimeCannotConfirmAnUpdateFromAnAbsentOrCachedStatus() async throws 
   runtime.state.withLock { $0.version = "1.0" }
   let (server, _) = try await start(runtime, folder: folder)
   var router = Router()
-  registerRuntimeList(&router, sessions: server.sessions, latestRelease: { _ in "1.1" }, statusLimit: 0.5)
+  registerRuntimeList(&router, sessions: server.sessions, latestRelease: { _ in NewestRelease(version: "1.1") }, statusLimit: 0.5)
   let caller = Caller(origin: .local, hello: Hello(role: .ui, machine: Machine(id: "ui", name: "UI"), appVersion: "test"))
   func check(slow: Bool) async throws -> RuntimeStatus {
     runtime.state.withLock { $0.slowStatus = slow }

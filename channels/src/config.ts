@@ -47,10 +47,10 @@ export const runtimeConfigSchema = z.strictObject({
   /** The WebSocket the server connects to (a Unix socket in a private directory). */
   socket: absolute,
   /**
-   * This machine's Pi Durable (absolute paths): the channels runtime loads the SDK copy it runs
-   * (`pi-durable-sdk.ts`). The server always sends it.
+   * Pi Durable as Woven Matter ships it (`<Resources>/default-agent`): the channels runtime loads
+   * the SDK it bundles (`pi-durable-sdk.ts`). The server always sends it.
    */
-  piDurable: z.strictObject({ bundle: absolute, directory: absolute }).optional(),
+  piDurable: z.strictObject({ bundle: absolute }).optional(),
   /**
    * The shared settings as the library holds them (`channels.settings`), the same for every machine's
    * channels; absent while the library has none.

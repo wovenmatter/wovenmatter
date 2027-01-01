@@ -86,34 +86,35 @@ struct SettingsRemoteHarnessSoftware: View {
             if harness != nil || !unavailable {
                 SettingsRuntimeSummaryRow(
                     summary: harness?.state == .unavailable ? runtimeKind.displayName : harness?.summary ?? "Checking installed components…",
-                    status: harness.map { $0.isInstalled ? "Installed" : $0.state.displayName }
+                    status: harness.map { $0.incompatible != nil ? "Incompatible" : $0.isInstalled ? "Installed" : $0.state.displayName }
                         ?? "Checking",
-                    tone: harness?.isInstalled == true ? .good : harness == nil || harness?.state == .settingUp ? .neutral : .warning
+                    tone: harness?.incompatible != nil ? .warning : harness?.isInstalled == true ? .good : harness == nil || harness?.state == .settingUp ? .neutral : .warning
                 ) {
-                    if let harness, !harness.isInstalled, harness.state != .unavailable {
-                        // Installing again also installs a missing adapter.
+                    if harness?.needsAdapter == true {
+                        // The CLI is here; its adapter comes with Woven Matter.
+                        EmptyView()
+                    } else if let harness, !harness.isInstalled, harness.needsWovenUpdate {
+                        // The note below says to update Woven Matter there first.
+                        EmptyView()
+                    } else if let harness, !harness.isInstalled, harness.state != .unavailable {
                         Button(installing ? "Installing…" : (harness.failureCount > 0 ? "Retry install" : "Install")) {
                             model.install(runtimeKind, on: machine.id)
                         }
                         .buttonStyle(SettingsQuietButtonStyle())
-                        .disabled(busy || harness.state == .settingUp)
+                        .disabled(busy)
                         .accessibilityLabel("Install " + runtimeKind.displayName)
-                    } else if harness?.isSystemInstall != true {
-                        SettingsHarnessUpdateButton(model: model, runtimeKind: runtimeKind, machineID: machine.id)
                     } else {
-                        Text("Managed on the machine").font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
+                        SettingsHarnessUpdateButton(model: model, runtimeKind: runtimeKind, machineID: machine.id)
                     }
                 }
-                .help(harness?.components.compactMap(\.path).joined(separator: "\n") ?? "")
                 if let harness {
-                    ForEach(harness.components) { component in
-                        if component.isSystemInstall, let path = component.path {
-                            SettingsNote("Using \(path) (installed on the machine)")
-                        }
-                    }
+                    ForEach(harness.ownership, id: \.self) { SettingsNote($0) }
+                    if let others = harness.otherInstallations { SettingsNote(others) }
+                    if let incompatible = harness.incompatible { SettingsError(incompatible) }
                     if harness.versionCheck == .unavailable {
                         SettingsNote("Couldn’t check for updates.")
                     }
+                    if let manual = harness.manualUpdate { SettingsNote(manual) }
                     if harness.failureCount >= 2, let diagnostic = harness.diagnostic {
                         Button("Copy diagnostic") {
                             NSPasteboard.general.clearContents()
@@ -138,7 +139,8 @@ struct SettingsHarnessUpdateButton: View {
         let checking = model.isCheckingHarness(runtimeKind, on: machineID)
         let updating = model.operation(runtimeKind, on: machineID) == .update
         let failedUpdate = harness.map { $0.failureCount > 0 && $0.isInstalled } == true
-        let hasUpdate = harness?.isInstalled == true && (harness?.updateAvailable == true || failedUpdate)
+        let hasUpdate = harness?.isInstalled == true && harness?.needsWovenUpdate == false && harness?.installation?.canUpdate == true
+            && (harness?.updateAvailable == true || failedUpdate)
         let retryCheck = harness?.versionCheck == .unavailable
         let label = checking ? "Checking…" : updating ? "Updating…"
             : hasUpdate ? (failedUpdate ? "Retry update" : "Update")

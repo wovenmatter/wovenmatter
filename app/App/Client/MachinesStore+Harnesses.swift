@@ -86,7 +86,7 @@ extension MachinesStore {
     func checkAllHarnesses(on machineID: String, showing kinds: [AgentRuntimeKind]? = nil) async {
         // Every check asks for all releases, even when started from one agent's page.
         if isCheckingHarnesses(on: machineID) {
-            await runtimeReads[machineID]?.value
+            await runtimeReads[machineID]?.task.value
             return
         }
         let marked = Set(kinds ?? AgentRuntimeKind.allCases)
@@ -107,7 +107,8 @@ extension MachinesStore {
     func installHarnesses(_ kinds: [AgentRuntimeKind], on machineID: String) {
         Task {
             for kind in kinds where harness(kind, on: machineID)?.isInstalled != true {
-                guard harness(kind, on: machineID)?.state != .unavailable else { continue }
+                // A CLI without its adapter is installed: installing it again brings no adapter.
+                guard harness(kind, on: machineID)?.state != .unavailable, harness(kind, on: machineID)?.needsAdapter != true else { continue }
                 await maintain(kind, .install, on: machineID)
             }
         }
@@ -117,11 +118,27 @@ extension MachinesStore {
         pendingHarnessSetupMachineIDs.remove(machineID)
     }
 
-    /// Installs or updates a harness to its latest release with the server's `InstallRuntime`.
+    /// Installs or updates a harness's CLI to its latest release with the server's `InstallRuntime`.
     func maintain(_ kind: AgentRuntimeKind, _ operation: HarnessOperation, on machineID: String) async {
-        guard let server = connection(for: machineID) else {
+        guard harnessOperations[machineID]?[kind] == nil else { return }
+        if runtimeStatus(kind, on: machineID) == nil || inventoryLinks[machineID] != connection(for: machineID)?.link {
+            await readRuntimes(on: machineID, checkForUpdates: false)
+        }
+        guard let server = connection(for: machineID), let link = server.link, inventoryLinks[machineID] == link else {
             harnessErrors[machineID, default: [:]][kind] = ClientError.machineNotConnected(machine(id: machineID)?.name ?? "That machine")
                 .localizedDescription
+            return
+        }
+        // Only what the server there has said it can do is asked of it, which one of an earlier release never has.
+        guard let status = runtimeStatus(kind, on: machineID), status.followsIntent == true else {
+            harnessErrors[machineID, default: [:]][kind] = runtimeStatus(kind, on: machineID) == nil
+                ? "That machine didn’t say what is installed. Check again." : HarnessInstallation.updateWovenFirst(kind)
+            return
+        }
+        // The server refuses an update of another installation than the one named here.
+        guard let request = status.request(operation == .update ? .update : .install),
+              operation == .install || latestVersions[machineID]?[kind]?.covers(request.installation) == true else {
+            harnessErrors[machineID, default: [:]][kind] = "\(kind.displayName) changed on that machine since it was checked. Check for updates again."
             return
         }
         guard harnessOperations[machineID]?[kind] == nil else { return }
@@ -129,9 +146,11 @@ extension MachinesStore {
         harnessErrors[machineID]?[kind] = nil
         defer { harnessOperations[machineID]?[kind] = nil }
         do {
-            var status = try await server.call(InstallRuntime(runtime: kind.runtime))
+            var status = try await server.call(request, over: link)
             releasesReadAt[machineID] = nil
-            status.latestVersion = latestVersions[machineID]?[kind]
+            // The server there is another one by now, and is read by itself.
+            guard connection(for: machineID)?.link == link else { return }
+            status.latestVersion = release(kind, of: status, on: machineID)?.version
             if operation == .update, status.updateAvailable, let installed = status.version, let latest = status.latestVersion {
                 harnessFailures[machineID, default: [:]][kind, default: 0] += 1
                 harnessErrors[machineID, default: [:]][kind] =
@@ -143,7 +162,8 @@ extension MachinesStore {
             machineRuntimes[machineID, default: []].append(status)
             applyRuntimes(on: machineID)
         } catch {
-            harnessFailures[machineID, default: [:]][kind, default: 0] += 1
+            // Work under way only postpones it; that is no failure to diagnose.
+            if (error as? ProtocolError)?.code != .busy { harnessFailures[machineID, default: [:]][kind, default: 0] += 1 }
             harnessErrors[machineID, default: [:]][kind] = error.localizedDescription
             applyRuntimes(on: machineID)
         }
@@ -152,15 +172,21 @@ extension MachinesStore {
     /// Reads a machine's runtimes from its own server; one read at a time per
     /// machine, and callers during one wait for it.
     func readRuntimes(on machineID: String, checkForUpdates: Bool) async {
-        if let running = runtimeReads[machineID], !checkForUpdates { return await running.value }
-        let previous = runtimeReads[machineID]
+        let asked = connection(for: machineID)?.link
+        if let running = runtimeReads[machineID], !checkForUpdates, running.link == asked { return await running.task.value }
+        let previous = runtimeReads[machineID]?.task
         let read = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
+            let server = self.connection(for: machineID), link = server?.link
             do {
-                guard let server = self.connection(for: machineID) else { throw ClientError.notConnected }
+                guard let server, let link else { throw ClientError.notConnected }
                 let before = self.machineRuntimes[machineID] ?? []
-                let reported = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates))
+                let reported = try await server.call(ListRuntimes(checkForUpdates: checkForUpdates), over: link)
+                // An answer that comes once the machine has another connection says nothing of the server there now.
+                guard self.connection(for: machineID)?.link == link else { throw ClientError.notConnected }
+                if self.inventoryLinks[machineID] != link { self.forgetReleases(on: machineID) }
+                self.inventoryLinks[machineID] = link
                 // Installs can finish while this read is in flight. Keep the newer
                 // installed status but still use the release from this check.
                 let statuses = UpdateCheck.preservingInstalls(in: reported, before: before,
@@ -172,19 +198,21 @@ extension MachinesStore {
                 self.runtimesReadAt[machineID] = Date()
                 if self.harnessInventoryUnavailable.contains(machineID) { self.harnessInventoryUnavailable.remove(machineID) }
                 if checkForUpdates {
-                    var releases: [AgentRuntimeKind: String] = [:]
+                    var releases: [AgentRuntimeKind: UpdateCheck.Release<RuntimeInstallation.Identity>] = [:]
                     for status in reported {
                         guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
-                        releases[kind] = status.latestVersion
+                        releases[kind] = .init(version: status.latestVersion, installation: status.installation?.identity)
                     }
                     self.latestVersions[machineID] = releases
                     let incomplete = reported.contains {
-                        $0.statusTimedOut == true || ($0.installed && ($0.version == nil || $0.latestVersion == nil))
+                        $0.statusTimedOut == true || ($0.runtime != .piDurable && $0.installed && ($0.version == nil || $0.latestVersion == nil))
                     }
                     self.releasesReadAt[machineID] = incomplete ? nil : Date()
                 }
                 self.applyRuntimes(on: machineID)
             } catch {
+                // Nor does the end of an earlier connection: the new one is read by itself.
+                if let now = self.connection(for: machineID)?.link, now != link { return }
                 self.markUnavailable(machineID)
                 if checkForUpdates {
                     self.releasesReadAt[machineID] = nil
@@ -193,9 +221,28 @@ extension MachinesStore {
                 }
             }
         }
-        runtimeReads[machineID] = read
+        runtimeReads[machineID] = (asked, read)
         await read.value
-        if runtimeReads[machineID] == read { runtimeReads[machineID] = nil }
+        if runtimeReads[machineID]?.task == read { runtimeReads[machineID] = nil }
+    }
+
+    /// The server there can be another one: what was found before it connected has to be checked again.
+    func forgetReleases(on machineID: String) {
+        releasesReadAt[machineID] = nil
+        runtimesReadAt[machineID] = nil
+        guard latestVersions[machineID] != nil else { return }
+        latestVersions[machineID] = nil
+        applyRuntimes(on: machineID)
+    }
+
+    private func runtimeStatus(_ kind: AgentRuntimeKind, on machineID: String) -> RuntimeStatus? {
+        machineRuntimes[machineID]?.first { $0.runtime == kind.runtime }
+    }
+
+    /// The release found for the installation `status` is of, nil when that one has not been checked.
+    private func release(_ kind: AgentRuntimeKind, of status: RuntimeStatus, on machineID: String)
+        -> UpdateCheck.Release<RuntimeInstallation.Identity>? {
+        latestVersions[machineID]?[kind].flatMap { $0.covers(status.installation?.identity) ? $0 : nil }
     }
 
     /// Projects a machine's runtime statuses into its harness and sign-in rows.
@@ -204,33 +251,38 @@ extension MachinesStore {
         var signIns: [AgentRuntimeKind: AgentSignInStatus] = [:]
         for status in machineRuntimes[machineID] ?? [] {
             guard let kind = AgentRuntimeKind(runtime: status.runtime) else { continue }
-            let releases = latestVersions[machineID]
+            let release = release(kind, of: status, on: machineID)
+            // Another installation, or its channel: what was found before says nothing of it.
+            if release == nil { releasesReadAt[machineID] = nil }
             var withLatest = status
-            withLatest.latestVersion = releases?[kind]
+            withLatest.latestVersion = release?.version
             let check: UpdateCheck = status.statusTimedOut == true ? .unavailable
-                : UpdateCheck(checked: releases != nil, installed: status.version,
-                              latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable)
+                : UpdateCheck(checked: release != nil, installed: status.version,
+                              latest: withLatest.latestVersion, updateAvailable: withLatest.updateAvailable,
+                              canUpdate: status.request(.update) != nil)
             let failures = harnessFailures[machineID]?[kind] ?? 0
             var components = [HarnessComponent(
                 id: kind.rawValue,
                 displayName: kind == .defaultAgent ? "Pi Durable SDK" : "\(status.name) CLI",
+                owner: kind == .defaultAgent ? .woven : HarnessOwner(status.installation),
+                path: status.installation?.path,
                 installedVersion: status.version,
-                updateVersion: check == .available ? withLatest.latestVersion : nil,
-                isInstalled: status.installed,
-                isSystemInstall: false)]
+                updateVersion: check == .available || check == .manual ? withLatest.latestVersion : nil,
+                isInstalled: status.installed)]
             if let adapter = status.adapterInstalled {
                 components.append(HarnessComponent(id: kind.rawValue + "-adapter", displayName: "\(status.name) ACP adapter",
-                                                   installedVersion: status.adapterVersion, isInstalled: adapter, isSystemInstall: false))
+                                                   owner: .woven, installedVersion: status.adapterVersion, isInstalled: adapter))
             }
-            // A CLI without its adapter is installed but cannot run: it is setting up
-            // while the server installs the adapter, and needs the adapter otherwise.
+            // A CLI without its adapter is installed but cannot run. The adapter comes with
+            // Woven Matter; a machine on an earlier release may still be installing its own.
             let state: HarnessInstallation.State = status.statusTimedOut == true && !status.installed ? .unavailable
                 : !status.installed ? (status.version == nil ? .notInstalled : .unavailable)
                 : !status.isReady ? (status.installingAdapter ? .settingUp : .adapterRequired)
                 : status.signedIn == false && kind != .defaultAgent ? .signInRequired : .ready
             installations[kind] = HarnessInstallation(
                 runtimeKind: kind, state: state, components: components, isInstalled: status.isReady,
-                isSystemInstall: false, path: nil,
+                installation: status.installation, incompatible: status.incompatible,
+                needsWovenUpdate: kind != .defaultAgent && status.followsIntent != true,
                 versionCheck: check,
                 failureCount: failures,
                 diagnostic: failures > 0 ? harnessErrors[machineID]?[kind] : nil)

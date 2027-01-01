@@ -51,9 +51,15 @@ struct HarnessSetupView: View {
         .toggleStyle(CompactSwitchToggleStyle())
         .task { step = 0; connectionFocus = nil; refresh() }
         .onDisappear { close() }
-        .onChange(of: machines.harnesses(on: machineID).filter(\.isInstalled).map(\.runtimeKind)) { _, installed in
-            selected.subtract(installed)
+        .onChange(of: HarnessSetupPresentation.runtimes.filter { !offersInstall($0) }) { _, others in
+            selected.subtract(others)
         }
+    }
+
+    private func offersInstall(_ kind: AgentRuntimeKind) -> Bool {
+        let harness = machines.harness(kind, on: machineID)
+        return HarnessSetupPresentation.offersInstall(installed: harness?.isInstalled == true, needsAdapter: harness?.needsAdapter == true,
+                                                      unavailable: harness?.state == .unavailable)
     }
 
     private var header: some View {
@@ -121,7 +127,7 @@ struct HarnessSetupView: View {
                     }
                     SettingsHarnessSignInControl(model: model, runtimeKind: kind, compact: true)
                         .frame(minWidth: 72, alignment: .trailing)
-                } else {
+                } else if offersInstall(kind) {
                     Toggle("Install", isOn: Binding(
                         get: { selected.contains(kind) },
                         set: { if $0 { selected.insert(kind) } else { selected.remove(kind) } }

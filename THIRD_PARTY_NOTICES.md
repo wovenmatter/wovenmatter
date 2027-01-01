@@ -12,15 +12,27 @@ Woven Matter works with these third-party coding agents. It does not bundle
 them: Settings installs each one from its official source, or Woven Matter uses
 the installation you already have. Each remains under its own license and terms.
 
-- [Codex](https://github.com/openai/codex), from OpenAI, through the
-  [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp)
-- [Claude Code](https://code.claude.com), from Anthropic, through the
-  [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)
+- [Codex](https://github.com/openai/codex), from OpenAI
+- [Claude Code](https://code.claude.com), from Anthropic
 - [Grok Build](https://docs.x.ai/build/cli/reference), from xAI
 - [OpenCode](https://opencode.ai)
 
 Their names and marks belong to their owners; see the harness identity marks
 below and [TRADEMARKS.md](TRADEMARKS.md).
+
+### ACP adapters
+
+Woven Matter bundles the adapters it runs Codex and Claude Code through
+(`adapters/`, shipped under `Resources/adapters`), as their releases publish them:
+the [Codex ACP adapter](https://github.com/agentclientprotocol/codex-acp) and the
+[Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp),
+both Apache-2.0. Their dependencies are in `adapters/package-lock.json`, among them
+the JavaScript launcher `@openai/codex` (Apache-2.0) and the
+[Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript),
+which is © Anthropic PBC and used under
+[Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance). The
+CLI builds both offer as optional packages are not included. Each package's
+license and notice files remain in the bundled `node_modules`.
 
 ## Pi and Pi Durable
 

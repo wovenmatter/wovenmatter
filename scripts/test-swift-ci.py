@@ -1,11 +1,21 @@
-"""Bound the already-built Swift suite even when a test ignores cancellation."""
+"""Bound the already-built Swift suite even when a test ignores cancellation.
+
+One test runs by itself, after the others. Its 64 MB message holds up the network
+threads every test shares, long enough on a CI runner to fail other tests'
+connections, which have five seconds to open. Every test still runs, once.
+"""
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+import time
+
+LIMIT = 150  # seconds, for everything together
+ALONE = r'^ServerTests\.theLargestContentFitsInOneMessage\(\)'
 
 
 def unfinished(events):
@@ -27,23 +37,47 @@ def unfinished(events):
     return sorted(pending)
 
 
+def run(command, deadline, **options):
+    """The command's exit code and output. A timeout or keyboard interrupt also stops the runners it started."""
+    with subprocess.Popen(command, start_new_session=True, **options) as tests:
+        try:
+            output, _ = tests.communicate(timeout=max(0, deadline - time.monotonic()))
+            return tests.returncode, output
+        finally:
+            if tests.poll() is None:
+                os.killpg(tests.pid, signal.SIGKILL)
+
+
 def main(args):
+    deadline = time.monotonic() + LIMIT
     with tempfile.TemporaryDirectory() as folder:
         events = Path(folder) / 'events.jsonl'
-        command = ['swift', 'test', '--skip-build', '--event-stream-output-path', str(events), *args]
-        with subprocess.Popen(command, start_new_session=True) as tests:
-            try:
-                return tests.wait(timeout=150)
-            except subprocess.TimeoutExpired:
-                print('Swift tests exceeded 150 seconds. Tests without a finish event:', file=sys.stderr)
-                if events.exists():
-                    for test in unfinished(events):
-                        print(test, file=sys.stderr)
+        try:
+            status, listed = run(['swift', 'test', 'list', '--skip-build', *args], deadline, stdout=subprocess.PIPE, text=True)
+            if status:
+                print('The Swift tests could not be listed.', file=sys.stderr)
+                return status
+            # The two runs select by one pattern, so together they are every test once. A
+            # pattern that matched none would leave a run of nothing, which passes.
+            tests = listed.split('\n')[:-1]
+            alone = [test for test in tests if re.search(ALONE, test)]
+            if len(alone) != 1:
+                print(f'{ALONE} must name one of the {len(tests)} Swift tests; it names {len(alone)}.', file=sys.stderr)
                 return 1
-            finally:
-                # A timeout or keyboard interrupt must also stop the runners.
-                if tests.poll() is None:
-                    os.killpg(tests.pid, signal.SIGKILL)
+            print(f'{len(tests)} Swift tests: {len(tests) - 1} together, then {alone[0]} alone.', flush=True)
+            failed = 0
+            for selection in ('--skip', '--filter'):
+                events.unlink(missing_ok=True)
+                status, _ = run(['swift', 'test', '--skip-build', '--event-stream-output-path', str(events),
+                                 selection, ALONE, *args], deadline)
+                failed = failed or status
+            return failed
+        except subprocess.TimeoutExpired as stopped:
+            print(f'Swift tests exceeded {LIMIT} seconds, in: {" ".join(stopped.cmd)}\nTests without a finish event:', file=sys.stderr)
+            if events.exists():
+                for test in unfinished(events):
+                    print(test, file=sys.stderr)
+            return 1
 
 
 if __name__ == '__main__':

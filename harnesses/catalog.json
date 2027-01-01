@@ -8,6 +8,17 @@
       "command": "codex-acp",
       "arguments": [],
       "cliCommand": "codex",
+      "homebrew": [
+        "codex"
+      ],
+      "needs": {
+        "arguments": [
+          "app-server",
+          "--help"
+        ],
+        "shows": "codex app-server",
+        "name": "app server (codex app-server)"
+      },
       "adapterPackage": "@agentclientprotocol/codex-acp",
       "install": {
         "kind": "official-script",
@@ -78,6 +89,17 @@
       "command": "claude-agent-acp",
       "arguments": [],
       "cliCommand": "claude",
+      "homebrew": [
+        "claude-code",
+        "claude-code@latest"
+      ],
+      "needs": {
+        "arguments": [
+          "--help"
+        ],
+        "shows": "stream-json",
+        "name": "streaming JSON mode"
+      },
       "adapterPackage": "@agentclientprotocol/claude-agent-acp",
       "install": {
         "kind": "official-script",
@@ -145,7 +167,18 @@
         "stdio"
       ],
       "cliCommand": "grok",
-      "transportCheckCommand": "grok agent stdio --help",
+      "homebrew": [
+        "grok-build"
+      ],
+      "needs": {
+        "arguments": [
+          "agent",
+          "stdio",
+          "--help"
+        ],
+        "shows": "agent stdio",
+        "name": "ACP connection (grok agent stdio)"
+      },
       "install": {
         "kind": "official-script",
         "source": "https://x.ai/cli/install.sh",
@@ -226,6 +259,17 @@
       "command": "opencode",
       "arguments": [],
       "cliCommand": "opencode",
+      "homebrew": [
+        "opencode"
+      ],
+      "needs": {
+        "arguments": [
+          "serve",
+          "--help"
+        ],
+        "shows": "--stdio",
+        "name": "private server (opencode serve --stdio)"
+      },
       "install": {
         "kind": "official-script",
         "source": "https://opencode.ai/v2/install",
@@ -234,9 +278,11 @@
         "arguments": []
       },
       "update": {
-        "command": "opencode upgrade",
+        "command": "opencode upgrade --method curl",
         "arguments": [
-          "upgrade"
+          "upgrade",
+          "--method",
+          "curl"
         ]
       },
       "authentication": {
@@ -253,7 +299,6 @@
     },
     {
       "id": "pi_durable",
-      "latestPackage": "@earendil-works/pi-durable",
       "runtime": "piDurable",
       "displayName": "Pi Durable",
       "transport": "acp",

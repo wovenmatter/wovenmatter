@@ -4,6 +4,7 @@
 | --- | --- |
 | No agent in New chat | Check the agent in Settings → Agents, or the machine in Settings → Devices; install it, then sign in. **Set up harnesses** in Settings → Agents reopens the guided setup. |
 | Installed but not ready | Installing and signing in are separate; check the agent's page in Settings → Agents. |
+| A harness doesn't update | The message on its row says why: finish the chats, quit the program or Terminal window using it, or run the command shown. If the update ended without changing the version, run that command in Terminal to see more. |
 | A project cannot be created | The machine for its first folder must be online. Choose an existing directory with **Link Existing**, or check the error shown. |
 | A draft cannot use a project | Choose a project with a folder on the agent’s machine, or **No project**. Use the composer menus to move an existing chat. |
 | A chat cannot continue | The harness no longer has its session. Choose **Continue** beside the notice to go on in the same chat. |
