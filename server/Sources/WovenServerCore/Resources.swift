@@ -1,8 +1,8 @@
 import Foundation
 import WovenProtocol
 
-/// Where the server finds what ships beside it: `harnesses/` (the catalog and
-/// the adapter installer) and `default-agent/` (Pi Durable). The app points
+/// Where the server finds what ships beside it: `harnesses/` (the catalog),
+/// `adapters/` (the ACP adapters) and `default-agent/` (Pi Durable). The app points
 /// `WOVEN_RESOURCES` at its bundled copy; a development build uses the
 /// source tree it was built from.
 public enum Resources {
@@ -15,6 +15,7 @@ public enum Resources {
   }
 
   package static var harnesses: URL { root.appendingPathComponent("harnesses", isDirectory: true) }
+  package static var adapters: URL { root.appendingPathComponent("adapters", isDirectory: true) }
   package static var defaultAgent: URL { root.appendingPathComponent("default-agent", isDirectory: true) }
 }
 
@@ -61,8 +62,9 @@ package struct Harness: Decodable, Sendable {
   package var command: String
   package var arguments: [String]
   package var cliCommand: String?
+  /// The package in `adapters/` whose `command` speaks ACP for it.
   package var adapterPackage: String?
-  /// The npm package whose published version is the newest release.
+  /// The npm package whose published version is the CLI's newest release; nil for what ships with Woven Matter.
   package var latestPackage: String?
   package var install: Install?
   package var update: Install?

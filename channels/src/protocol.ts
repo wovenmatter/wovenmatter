@@ -391,7 +391,6 @@ export type StreamEvent =
 
 /** Runtime → server messages on the one connection: replies, pushes and host requests. */
 export type ServerMessage =
-  | { type: "runtime.updating" }
   | { type: "result"; id: string | number; data: unknown }
   /** `notFound`: the thread asked for is gone, so asking again is no use. */
   | { type: "error"; id?: string | number; message: string; code?: "notFound" }

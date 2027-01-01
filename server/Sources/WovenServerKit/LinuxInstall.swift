@@ -9,12 +9,12 @@ import Glibc
 /// user unit, `woven-server` (a development instance appends its name), with
 /// everything under ~/.local/share/<unit>: the release (the static binary and
 /// the resources its child processes need: Pi Durable, the channels runtime, the
-/// harness catalog and adapters), Node, and the data folder, which an update keeps.
+/// harness catalog and the ACP adapters), Node, and the data folder, which an update keeps.
 ///
 /// The release is put together at install from this Mac: the static
 /// `woven-server` for the target's architecture, which the app carries in
 /// `bundle` (`linux-<arch>/woven-server`), and this Mac's own copy of
-/// the resources, without its Node, npm and Chromium. The target downloads the
+/// the resources, without its Node and Chromium. The target downloads the
 /// official Linux Node that `bundle/node.json` names from nodejs.org, and the
 /// Chrome Headless Shell that `default-agent/browser-build.json` names from
 /// Playwright's CDN, and checks each against the SHA-256 recorded there.
@@ -29,7 +29,7 @@ struct LinuxInstall: Sendable {
   var appVersion: String
   /// A development instance offers the stand-in runtime there too.
   var standIn: Bool
-  /// Where Pi Durable, the channels runtime and the harness files come from.
+  /// Where Pi Durable, the channels runtime, the ACP adapters and the harness files come from.
   var resources: URL = Resources.root
 
   var unit: String { Self.unitName(instance: instance) }
@@ -139,34 +139,13 @@ struct LinuxInstall: Sendable {
       tar -xzf - -C "$root/release.next/resources"
       mv "$root/release.next/resources/woven-server" "$root/release.next/woven-server"
       chmod 0755 "$root/release.next/woven-server"
-      # Node from nodejs.org, checked against the SHA-256 this Mac carries.
-      node="$root/\(nodeFolder)"
-      if [ ! -x "$node/bin/node" ] || [ ! -x "$root/browser/\(browser.version)/chrome-headless-shell" ]; then
-        echo "\(Self.marker)node"
-      fi
-      if [ ! -x "$node/bin/node" ]; then
-        rm -rf "$root/node.next"
-        mkdir -p "$root/node.next" "$root/node"
-        url="https://nodejs.org/dist/v\(nodeVersion)/\(nodeName).tar.gz"
-        \(Self.download(to: "$root/node.next/node.tar.gz", what: "Node", from: "nodejs.org"))
-        [ "$(sha256sum "$root/node.next/node.tar.gz" | cut -d ' ' -f 1)" = "\(nodeSHA256)" ] \\
-          || { echo "The Node download from nodejs.org does not match its SHA-256." >&2; exit 1; }
-        tar -xzf "$root/node.next/node.tar.gz" --strip-components=1 -C "$root/node.next" \\
-          "\(nodeName)/bin" "\(nodeName)/lib" "\(nodeName)/LICENSE"
-        rm "$root/node.next/node.tar.gz"
-        rm -rf "$node"
-        mv "$root/node.next" "$node"
-      fi
-      # Node must run here (a bare system can lack a library it needs) before the running server is replaced.
-      "$node/bin/node" --version >/dev/null
-      # Resources.npm finds Node's npm beside the resources.
-      ln -s "$node" "$root/release.next/resources/node"
+      \(Self.nodeStep(version: nodeVersion, name: nodeName, sha256: nodeSHA256, browser: browser.version))
       \(Self.chromiumStep(version: browser.version, platform: browserPlatform, sha256: browserSHA256))
       echo "\(Self.marker)starting"
       systemctl --user stop \(unit).service 2>/dev/null || true
       rm -rf "$root/release"
       mv "$root/release.next" "$root/release"
-      for other in "$root/node"/*; do [ "$other" = "$node" ] || rm -rf "$other"; done
+      \(Self.nodeCleanup)
       for other in "$root/browser"/*; do [ "$other" = "$browser" ] || rm -rf "$other"; done
       cat > "$HOME/.config/systemd/user/\(unit).service" <<'WOVEN_UNIT'
       \(unitText)
@@ -187,6 +166,53 @@ struct LinuxInstall: Sendable {
     guard !machineID.isEmpty else { throw Failure(description: "The server on \(host) did not start.") }
     return machineID
   }
+
+  /// The install script's Node step, with `$root` set. Unless that version is
+  /// already there, it downloads the archive `name` from nodejs.org, checks it
+  /// against `sha256` and keeps only Node itself: the archive's npm never
+  /// reaches the machine. It sets `$node`, the version's folder.
+  static func nodeStep(version: String, name: String, sha256: String, browser: String) -> String {
+    """
+    # Node from nodejs.org, checked against the SHA-256 this Mac carries.
+    node="$root/node/v\(version)"
+    if [ ! -x "$node/bin/node" ] || [ ! -x "$root/browser/\(browser)/chrome-headless-shell" ]; then
+      echo "\(marker)node"
+    fi
+    if [ ! -x "$node/bin/node" ]; then
+      rm -rf "${root:?}/node.next"
+      mkdir -p "$root/node.next" "$root/node"
+      url="https://nodejs.org/dist/v\(version)/\(name).tar.gz"
+      \(download(to: "$root/node.next/node.tar.gz", what: "Node", from: "nodejs.org"))
+      [ "$(sha256sum "$root/node.next/node.tar.gz" | cut -d ' ' -f 1)" = "\(sha256)" ] \\
+        || { echo "The Node download from nodejs.org does not match its SHA-256." >&2; exit 1; }
+      tar -xzf "$root/node.next/node.tar.gz" --strip-components=1 -C "$root/node.next" \\
+        "\(name)/bin/node" "\(name)/LICENSE"
+      rm "$root/node.next/node.tar.gz"
+      rm -rf "${node:?}"
+      mv "$root/node.next" "$node"
+    fi
+    # Node must run here (a bare system can lack a library it needs) before the running server is replaced.
+    "$node/bin/node" --version >/dev/null
+    """
+  }
+
+  /// Once the server has stopped, removes the other versions of Node and the npm
+  /// earlier releases unpacked with each, `$node`'s included. A person or an agent
+  /// may have installed commands of their own with that npm: those stay, with
+  /// the Node folder they are in.
+  static let nodeCleanup = """
+    for unpacked in "$root/node"/*; do
+      [ -d "$unpacked" ] || continue
+      for tool in npm npx corepack; do
+        case "$(readlink "$unpacked/bin/$tool" 2>/dev/null || true)" in
+          ../lib/node_modules/npm/*|../lib/node_modules/corepack/*) rm -f "${unpacked:?}/bin/$tool" ;;
+        esac
+      done
+      rm -rf "${unpacked:?}/lib/node_modules/npm" "${unpacked:?}/lib/node_modules/corepack"
+      rmdir "${unpacked:?}/lib/node_modules" "${unpacked:?}/lib" 2>/dev/null || true
+      [ "$unpacked" = "$node" ] || [ -d "$unpacked/lib/node_modules" ] || rm -rf "${unpacked:?}"
+    done
+    """
 
   /// Downloads `$url` to `file` with curl or wget, retrying, and stops the
   /// install with its own message when that fails or the transfer stalls, well
@@ -258,8 +284,8 @@ struct LinuxInstall: Sendable {
 
   /// One gzip tar for SSH's standard input, unpacked there into the release's
   /// resources: `woven-server` for `arch` and, from `resources`, Pi Durable
-  /// without this Mac's Node, npm and Chromium, the channels runtime and the harness files.
-  /// No Claude engine package and no tests, so a source checkout sends the same.
+  /// without this Mac's Node and Chromium, the channels runtime, the ACP adapters and the
+  /// harness files. No build of Claude Code or Codex and no tests, so a source checkout sends the same.
   func payload(arch: String, in staging: URL) async throws -> URL {
     let server = bundle.appendingPathComponent("linux-\(arch)", isDirectory: true)
     guard FileManager.default.fileExists(atPath: server.appendingPathComponent("woven-server").path) else {
@@ -267,11 +293,11 @@ struct LinuxInstall: Sendable {
     }
     let upload = staging.appendingPathComponent("release.tar.gz")
     // `^` anchors at the top, so the packages' own lib, bin and test folders stay.
-    let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^channels/test",
-                    "@anthropic-ai/claude-agent-sdk-*-*", ".DS_Store"]
+    let excluded = ["^default-agent/bin", "^default-agent/test", "^channels/test", "^adapters/test",
+                    "@anthropic-ai/claude-agent-sdk-*-*", "@openai/codex-*-*", ".DS_Store"]
     let packed = await ChildProcess.run("/usr/bin/tar", ["-czf", upload.path, "--no-mac-metadata", "--no-xattrs"]
                                           + excluded.flatMap { ["--exclude", $0] }
-                                          + ["-C", server.path, "woven-server", "-C", resources.path, "default-agent", "channels", "harnesses"],
+                                          + ["-C", server.path, "woven-server", "-C", resources.path, "default-agent", "channels", "adapters", "harnesses"],
                                         timeout: .seconds(600))
     guard packed.status == 0 else { throw Failure(description: "Could not pack the Linux server: \(packed.output)") }
     return upload

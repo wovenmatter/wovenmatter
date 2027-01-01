@@ -160,6 +160,8 @@ public final class WovenServer: Sendable {
     if let route = options.sshRoute {
       try await library.setSSHRoute(of: library.machineID, host: route.host, user: route.user)
     }
+    // Before any runtime starts.
+    EarlierPackages.remove(from: options.dataFolder)
     let harness = options.harnessCredentials ?? options.harnessHome.map {
       HarnessCredentials(home: $0, scratch: options.dataFolder.appendingPathComponent("scratch/sign-ins", isDirectory: true))
     } ?? .nothing()

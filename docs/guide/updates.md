@@ -49,7 +49,9 @@ Machines on different releases stay online to each other. When a release
 changes the library they can't sync until they match, so update them all.
 Elsewhere in Settings, **Can't sync right now** opens this page.
 
-[Channels](channels.md) update with Woven Matter and share Pi Durable’s SDK.
+[Channels](channels.md), Pi Durable and what connects Codex and Claude Code to
+Woven Matter come with it and update with it. The harnesses themselves are your
+own installations and update separately.
 
 ## Before you update
 

@@ -6,22 +6,36 @@ import WovenProtocol
 import WovenServerCore
 
 extension Resources {
-  /// Node for the adapters and Pi Durable: `WOVEN_NODE`, else the one on the path.
+  /// Node for the adapters, Pi Durable and the channels: `WOVEN_NODE`, else the one on the path.
   static var node: String? { ProcessInfo.processInfo.environment["WOVEN_NODE"] ?? ChildProcess.find("node") }
+}
 
-  /// The npm that ships beside the server, run with `node`: the Mac app's in
-  /// `default-agent/lib/npm`, a Linux release's in its Node. Nil without either.
-  static var npm: [String]? {
-    guard let node else { return nil }
-    let scripts = [defaultAgent.appendingPathComponent("lib/npm/bin/npm-cli.js"),
-                   root.appendingPathComponent("node/lib/node_modules/npm/bin/npm-cli.js")]
-    return scripts.first { FileManager.default.fileExists(atPath: $0.path) }.map { [node, $0.path] }
+/// An ACP adapter as it ships beside the server: a package of the locked graph in `adapters/`.
+struct BundledAdapter: Equatable {
+  /// The script Node runs, which the package names for `command`.
+  var entry: URL
+  var version: String
+
+  /// Nil when `folder` does not carry the package, as in a checkout without its packages installed.
+  init?(_ harness: Harness, in folder: URL) {
+    struct Manifest: Decodable {
+      var version: String
+      var bin: [String: String]
+    }
+    guard let package = harness.adapterPackage else { return nil }
+    let root = folder.appendingPathComponent("node_modules").appendingPathComponent(package)
+    guard let data = try? Data(contentsOf: root.appendingPathComponent("package.json")),
+          let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
+          let script = manifest.bin[harness.command] else { return nil }
+    entry = root.appendingPathComponent(script).standardizedFileURL
+    version = manifest.version
+    guard FileManager.default.fileExists(atPath: entry.path) else { return nil }
   }
 }
 
 /// The runtimes this machine offers: Codex, Claude Code and Grok Build over
 /// ACP, OpenCode over its HTTP API, and Pi Durable as a Node child process.
-/// Adapters, Pi Durable's data and runtime logs live under `dataFolder`.
+/// Pi Durable's data and runtime logs live under `dataFolder`.
 public func standardRuntimes(dataFolder: URL) -> [any Runtime] {
   let signIns = HarnessCredentialSource()
   return [
@@ -75,154 +89,58 @@ private func logFile(_ dataFolder: URL, _ kind: RuntimeKind, _ sessionID: String
   return folder.appendingPathComponent("\(kind.rawValue)-\(sessionID).log")
 }
 
-/// A harness whose ACP adapter (installed under the data folder) drives the
-/// person's own CLI. The server installs the adapter itself, with the npm that
-/// ships beside it, as soon as it sees the CLI without one, and a session that
-/// starts meanwhile waits for it. Installing an adapter never touches the CLI.
+/// A harness whose ACP adapter, which ships beside the server, drives the
+/// person's own CLI. Node runs the adapter by its full path, so neither needs
+/// anything on the path but the CLI. Only the CLI is ever installed or updated.
 func acpHarness(_ kind: RuntimeKind, dataFolder: URL, cliVariable: String,
                 environment: @escaping @Sendable (RuntimeStart) -> [String: String] = { _ in [:] },
-                npm: [String]? = Resources.npm,
+                adapters: URL = Resources.adapters,
                 findCLI: @escaping @Sendable (String) -> String? = { ChildProcess.find($0) },
                 signIns: HarnessCredentialSource? = nil,
                 maintenance: CLIMaintenance = CLIMaintenance(),
                 missing: @escaping @Sendable (ACPError) -> Bool) -> ACPRuntime {
-  let prefix = dataFolder.appendingPathComponent("harnesses", isDirectory: true)
   let harness = Harness.named(kind)
   let maintenance = maintenance.finding(findCLI)
   let name = harness?.displayName ?? kind.rawValue
-  let adapter = prefix.appendingPathComponent("bin").appendingPathComponent(harness?.command ?? "")
-  let key = adapter.path
+  let incomplete = "This copy of Woven Matter is missing its \(name) adapter. Install Woven Matter again."
   @Sendable func cliPath() -> String? { harness?.cliCommand.flatMap(findCLI) }
-  @Sendable func hasAdapter() -> Bool { FileManager.default.isExecutableFile(atPath: adapter.path) }
-  @Sendable func installTask(_ cli: String) async -> Task<Void, any Error> {
-    await AdapterInstalls.shared.start(key, cli: cli) {
-      guard let package = harness?.adapterPackage else { throw RuntimeError.failed("\(name) has no adapter in the harness catalog.") }
-      try await installAdapter(package, prefix: prefix, cli: cli, npm: npm)
-    }
-  }
   return ACPRuntime(kind: kind, profile: { start in
     if let harness { try await maintenance.ready(harness) }
     guard let harness, let cli = cliPath() else {
       throw RuntimeError.failed("\(name) is not installed on this machine.")
     }
-    if !hasAdapter() { try await installTask(cli).value }
+    guard let adapter = BundledAdapter(harness, in: adapters) else { throw RuntimeError.failed(incomplete) }
+    guard let node = Resources.node else { throw RuntimeError.failed("\(name) needs Node, which is not on this machine.") }
     var variables = environment(start)
+    // Without it an adapter looks for a CLI build in its own packages, where none ships.
     variables[cliVariable] = cli
-    var executable = adapter.path
-    var arguments = harness.arguments
     var tools = start.tools
     #if os(macOS)
-    if kind == .codex, let node = Resources.node {
-      // Use the same Node as adapter installation, even with launchd's
-      // minimal PATH. Leave the person's PATH alone for the CLI and tools.
-      executable = node
-      arguments.insert(adapter.path, at: 0)
-      // Only chats need Computer Use prompts. Probes launch the CLI directly.
-      if tools != nil {
-        variables["WOVEN_NODE"] = node
-        variables["WOVEN_CODEX_CLI"] = cli
-        variables[cliVariable] = Resources.harnesses.appendingPathComponent("codex-app-server.sh").path
-        tools?.instructions += "\n" + WovenInstructions.codexComputer
-      }
+    // Only chats need Computer Use prompts. Probes launch the CLI directly.
+    if kind == .codex, tools != nil {
+      variables["WOVEN_NODE"] = node
+      variables["WOVEN_CODEX_CLI"] = cli
+      variables[cliVariable] = Resources.harnesses.appendingPathComponent("codex-app-server.sh").path
+      tools?.instructions += "\n" + WovenInstructions.codexComputer
     }
     #endif
-    return ACPProfile(kind: kind, executable: executable, arguments: arguments, environment: variables,
-                      launchFiles: { RuntimeFiles([adapter.path, cliPath() ?? ""]) },
+    return ACPProfile(kind: kind, executable: node, arguments: [adapter.entry.path] + harness.arguments, environment: variables,
+                      launchFiles: { RuntimeFiles([adapter.entry.path, cliPath() ?? ""]) },
                       isMissingSession: missing, logFile: logFile(dataFolder, kind, start.sessionID), tools: tools)
   }, statusCheck: {
     guard let harness else { return RuntimeStatus(runtime: kind, name: name, installed: false, detail: "Not in the harness catalog.") }
     try? await maintenance.ready(harness)
-    let cli = cliPath()
-    var installing = false, failure: String?
-    if let cli, !hasAdapter() {
-      failure = await AdapterInstalls.shared.failure(key, cli: cli)
-      if failure == nil { _ = await installTask(cli) }
-      installing = await AdapterInstalls.shared.isRunning(key)
-    }
-    let adapterHere = hasAdapter()
+    let cli = cliPath(), adapter = BundledAdapter(harness, in: adapters)
     var status = await cliStatus(kind, harness, cli: cli, signIns: signIns?.current, maintenance: maintenance,
                                  missing: cli == nil ? "\(harness.cliCommand ?? harness.command) is not installed."
-                                   : adapterHere || installing ? nil : failure ?? "Its ACP adapter is not installed.")
-    status.adapterInstalled = adapterHere
-    status.adapterVersion = adapterHere ? installedAdapterVersion(adapter) : nil
-    status.installingAdapter = installing && !adapterHere
+                                   : adapter == nil ? incomplete : nil)
+    status.adapterInstalled = adapter != nil
+    status.adapterVersion = adapter?.version
     return status
   }, installer: { request in
     guard let harness else { throw RuntimeError.failed("\(name) is not in the harness catalog.") }
-    // Installing installs what is missing, the CLI or its adapter, and
-    // changes nothing that is there. A UI that does not say which it asks
-    // for updates only when everything is here already.
-    if request.intent == .update || (request.intent == nil && cliPath() != nil && hasAdapter()) {
-      try await maintenance.update(harness, request)
-    } else {
-      try await maintenance.install(harness)
-      if hasAdapter() { return }
-    }
-    guard let cli = cliPath() else { throw RuntimeError.failed("\(name) is not installed on this machine.") }
-    await AdapterInstalls.shared.forget(key)
-    try await installTask(cli).value
+    try await maintenance.change(harness, request)
   }, signIns: signIns)
-}
-
-/// The version `harnesses/install-adapter.mjs` verified for the adapter that
-/// `link` runs: its link points at `<generation>/node_modules/.bin/<command>`,
-/// beside that generation's `verification.json`.
-func installedAdapterVersion(_ link: URL) -> String? {
-  guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path) else { return nil }
-  let generation = URL(fileURLWithPath: target, relativeTo: link.deletingLastPathComponent())
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  guard let data = try? Data(contentsOf: generation.appendingPathComponent("verification.json")),
-        let record = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return nil }
-  return record["adapterVersion"]?.string
-}
-
-/// Adapter installs in progress, and the last one that failed, by adapter path.
-/// A status read tries a failed install again once the CLI found is another
-/// one or ten minutes have passed; `InstallRuntime` or a new session tries
-/// again at once. Each failure is written to the server's log.
-actor AdapterInstalls {
-  struct Failure {
-    var message: String
-    var cli: String
-    var at: ContinuousClock.Instant
-  }
-
-  static let shared = AdapterInstalls()
-  static let retryAfter = Duration.seconds(600)
-  private var running: [String: Task<Void, any Error>] = [:]
-  private var failures: [String: Failure] = [:]
-
-  func isRunning(_ key: String) -> Bool { running[key] != nil }
-  /// Why the last install for `cli` failed, while that is still the answer.
-  func failure(_ key: String, cli: String) -> String? {
-    guard let failure = failures[key], failure.cli == cli, ContinuousClock.now - failure.at < Self.retryAfter else { return nil }
-    return failure.message
-  }
-  func forget(_ key: String) { failures[key] = nil }
-
-  /// The install running for `key`, or a new one running `body`.
-  func start(_ key: String, cli: String, _ body: @escaping @Sendable () async throws -> Void) -> Task<Void, any Error> {
-    if let task = running[key] { return task }
-    failures[key] = nil
-    let task = Task {
-      do {
-        try await body()
-        self.finish(key, nil)
-      } catch {
-        let message = "\(error)"
-        FileHandle.standardError.write(Data("woven-server: the adapter at \(key) for \(cli) did not install: \(message)\n".utf8))
-        self.finish(key, Failure(message: message, cli: cli, at: .now))
-        throw error
-      }
-    }
-    running[key] = task
-    return task
-  }
-
-  private func finish(_ key: String, _ failure: Failure?) {
-    running[key] = nil
-    failures[key] = failure
-  }
 }
 
 func grokFlags(_ start: RuntimeStart, permission: String) -> [String] {
@@ -327,38 +245,10 @@ func versionNumber(_ text: String) -> String? {
   return String(trimmed[range])
 }
 
-/// The newest release of a runtime: for a CLI, the one its own installation
-/// would update to; for Pi Durable, its package's on the npm registry.
+/// The newest release of a runtime's CLI: the one its own installation would
+/// update to. Nil for what comes with Woven Matter.
 func latestRelease(_ kind: RuntimeKind) async -> String? {
-  guard let harness = Harness.named(kind) else { return nil }
-  if harness.cliCommand != nil {
-    let maintenance = CLIMaintenance()
-    return await (kind == .openCode ? maintenance.finding { _ in OpenCodeRuntime.find() } : maintenance).newestRelease(harness)
-  }
-  guard let package = harness.latestPackage, let url = URL(string: "https://registry.npmjs.org/\(package)/latest"),
-        let data = await CLIMaintenance().fetch(url) else { return nil }
-  return (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["version"]?.string
-}
-
-/// Installs the latest release of an ACP adapter into `prefix`, verified,
-/// with `harnesses/install-adapter.mjs` and the npm that ships beside the server.
-private func installAdapter(_ package: String, prefix: URL, cli: String, npm: [String]?) async throws {
-  guard let node = Resources.node, let npm, let first = npm.first else {
-    throw RuntimeError.failed("Installing an adapter needs the Node and npm that ship with Woven Matter.")
-  }
-  let latest = await ChildProcess.run(first, Array(npm.dropFirst()) + ["view", package, "version"], mergeErrors: false,
-                                      timeout: .seconds(60))
-  let version = latest.output.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard latest.status == 0, !version.isEmpty else {
-    throw RuntimeError.failed("npm could not find \(package): \(latest.output + latest.errors)")
-  }
-  let selection: JSONValue = .object(["prefix": .string(prefix.path), "adapter": .string(package), "adapterVersion": .string(version),
-                                      "npm": .array(npm.map { .string($0) }), "cli": .string(cli)])
-  let text = String(decoding: try Wire.encoder.encode(selection), as: UTF8.self)
-  let result = await ChildProcess.run(node, [Resources.harnesses.appendingPathComponent("install-adapter.mjs").path, text],
-                                      timeout: .seconds(600))
-  guard result.status == 0 else {
-    let reason = result.output.trimmingCharacters(in: .whitespacesAndNewlines).suffix(2000)
-    throw RuntimeError.failed("Installing \(package) failed: \(reason)")
-  }
+  guard let harness = Harness.named(kind), harness.cliCommand != nil else { return nil }
+  let maintenance = CLIMaintenance()
+  return await (kind == .openCode ? maintenance.finding { _ in OpenCodeRuntime.find() } : maintenance).newestRelease(harness)
 }

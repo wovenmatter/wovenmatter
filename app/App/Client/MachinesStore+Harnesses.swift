@@ -107,7 +107,8 @@ extension MachinesStore {
     func installHarnesses(_ kinds: [AgentRuntimeKind], on machineID: String) {
         Task {
             for kind in kinds where harness(kind, on: machineID)?.isInstalled != true {
-                guard harness(kind, on: machineID)?.state != .unavailable else { continue }
+                // A CLI without its adapter is installed: installing it again brings no adapter.
+                guard harness(kind, on: machineID)?.state != .unavailable, harness(kind, on: machineID)?.needsAdapter != true else { continue }
                 await maintain(kind, .install, on: machineID)
             }
         }
@@ -117,7 +118,7 @@ extension MachinesStore {
         pendingHarnessSetupMachineIDs.remove(machineID)
     }
 
-    /// Installs or updates a harness to its latest release with the server's `InstallRuntime`.
+    /// Installs or updates a harness's CLI to its latest release with the server's `InstallRuntime`.
     func maintain(_ kind: AgentRuntimeKind, _ operation: HarnessOperation, on machineID: String) async {
         guard let server = connection(for: machineID) else {
             harnessErrors[machineID, default: [:]][kind] = ClientError.machineNotConnected(machine(id: machineID)?.name ?? "That machine")
@@ -182,7 +183,7 @@ extension MachinesStore {
                     }
                     self.latestVersions[machineID] = releases
                     let incomplete = reported.contains {
-                        $0.statusTimedOut == true || ($0.installed && ($0.version == nil || $0.latestVersion == nil))
+                        $0.statusTimedOut == true || ($0.runtime != .piDurable && $0.installed && ($0.version == nil || $0.latestVersion == nil))
                     }
                     self.releasesReadAt[machineID] = incomplete ? nil : Date()
                 }
@@ -227,8 +228,8 @@ extension MachinesStore {
                 components.append(HarnessComponent(id: kind.rawValue + "-adapter", displayName: "\(status.name) ACP adapter",
                                                    owner: .woven, installedVersion: status.adapterVersion, isInstalled: adapter))
             }
-            // A CLI without its adapter is installed but cannot run: it is setting up
-            // while the server installs the adapter, and needs the adapter otherwise.
+            // A CLI without its adapter is installed but cannot run. The adapter comes with
+            // Woven Matter; a machine on an earlier release may still be installing its own.
             let state: HarnessInstallation.State = status.statusTimedOut == true && !status.installed ? .unavailable
                 : !status.installed ? (status.version == nil ? .notInstalled : .unavailable)
                 : !status.isReady ? (status.installingAdapter ? .settingUp : .adapterRequired)

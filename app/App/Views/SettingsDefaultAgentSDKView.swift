@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// The Pi Durable SDK on each machine in scope: this Mac inline, the others folded.
+/// It comes with Woven Matter, so there is nothing to install or update here.
 struct SettingsDefaultAgentSDKView: View {
     let connections: AgentSettingsStore
     let machines: [Machine]
@@ -24,14 +25,14 @@ struct SettingsDefaultAgentSDKView: View {
                     .padding(.vertical, 3)
                     .task {
                         let state = connections.sdkState(on: device.id)
-                        if state.status == nil && !state.busy { perform(.status, in: device) }
+                        if state.version == nil && !state.busy { connections.readSDK(on: device.id) }
                     }
                 } else {
                     DisclosureGroup(isExpanded: Binding(get: { expanded.contains(device.id) }, set: { value in
                         if value {
                             expanded.insert(device.id)
                             let state = connections.sdkState(on: device.id)
-                            if state.status == nil && !state.busy { perform(.status, in: device) }
+                            if state.version == nil && !state.busy { connections.readSDK(on: device.id) }
                         } else { expanded.remove(device.id) }
                     })) {
                         if expanded.contains(device.id) {
@@ -56,46 +57,11 @@ struct SettingsDefaultAgentSDKView: View {
 
     @ViewBuilder private func deviceContent(_ device: Machine, state: PiDurableSDKState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            let hasUpdate = state.status?.sdks.contains { $0.updateAvailable || $0.consistent == false } == true
-            let summary = state.status?.sdks.map { sdk in
-                let installed = sdk.installedVersion ?? "Not installed"
-                let update = sdk.updateAvailable ? sdk.latestVersion.map { " → \($0)" } ?? "" : ""
-                return "\(sdk.displayName) \(installed)\(update)"
-            }.joined(separator: " · ") ?? "Checking installed components…"
-            SettingsRuntimeSummaryRow(summary: summary,
-                status: state.busy ? (state.operation == .update ? "Updating" : "Checking")
-                    : state.status == nil ? "Not checked"
-                    : state.status?.sdks.allSatisfy({ $0.installedVersion != nil }) == true ? "Installed" : "Not installed",
-                tone: state.status?.sdks.allSatisfy({ $0.installedVersion != nil }) == true ? .good : .neutral) {
-                Button(state.busy ? (state.operation == .update ? "Updating…" : "Checking…")
-                    : hasUpdate ? "Update" : "Check for updates") {
-                    perform(hasUpdate ? .update : .check, in: device)
-                }.buttonStyle(SettingsQuietButtonStyle()).disabled(state.busy)
-            }
-            SettingsNote("Managed by Woven Matter. Channels on this device run on it too.")
-            if let notice = state.status?.notice { SettingsNote(notice) }
-            ForEach(state.status?.sdks.filter { $0.notice != nil } ?? []) { sdk in
-                SettingsNote("\(sdk.displayName): \(sdk.notice ?? "")")
-            }
-            if let operation = state.operation {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(progress(operation)).font(.settingsSecondary).foregroundStyle(WovenPalette.mutedForeground)
-                }
-            }
+            SettingsRuntimeSummaryRow(
+                summary: state.version.map { "Pi Durable SDK \($0)" } ?? "Pi Durable SDK",
+                status: state.version != nil ? "Included with Woven Matter" : state.busy ? "Checking" : "Unavailable",
+                tone: state.version != nil ? .good : state.busy ? .neutral : .warning) { EmptyView() }
             if let error = state.error { Text(error).font(.settingsBody).foregroundStyle(WovenPalette.danger).textSelection(.enabled) }
         }
-    }
-
-    private func progress(_ action: PiDurableSDKAction) -> String {
-        switch action {
-        case .status: return "Loading versions…"
-        case .check: return "Checking for updates…"
-        case .update: return "Updating Pi Durable…"
-        }
-    }
-
-    private func perform(_ action: PiDurableSDKAction, in machine: Machine) {
-        connections.requestSDK(action, on: machine.id)
     }
 }

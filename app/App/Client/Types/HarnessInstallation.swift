@@ -44,9 +44,9 @@ struct HarnessInstallation: Identifiable, Hashable, Sendable {
     enum State: Hashable, Sendable {
         case ready
         case notInstalled
-        /// The CLI is here and the server is installing its ACP adapter.
+        /// The CLI is here and a server of an earlier release is installing its ACP adapter.
         case settingUp
-        /// The CLI is here but its ACP adapter is not, so no session can start.
+        /// The CLI is here but its ACP adapter, which comes with Woven Matter, is not, so no session can start.
         case adapterRequired
         case signInRequired
         case unavailable

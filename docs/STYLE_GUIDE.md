@@ -369,12 +369,10 @@ when an intentional design change is accepted.
   change credential selection. Pi Durable uses the sign-ins of the machine it runs on,
   managed in Subscriptions & API Keys; show their labels. Never show
   key/token values or infer names that a harness does not expose.
-- **Pi Durable updates:** use the same compact Software row as other harnesses:
-  embedded SDK versions on one summary line, installed status, and one Check for
-  updates / Update action per device. Update all outdated components in one staged activation. Shared scope
-  lists local and remote installations; an individual scope shows that installation.
-  Keep progress and errors with their device and preserve operation state when
-  a remote row is collapsed.
+- **Pi Durable software:** use the same compact Software row as other harnesses:
+  the SDK version on one summary line and Included with Woven Matter as its
+  status. It has no install or update action. Shared scope lists every device;
+  an individual scope shows that one. Keep errors with their device.
 - **Settings disclosures:** use `SettingsDisclosureGroupStyle` throughout settings
   editors so the chevron, label, and remaining header width all toggle expansion.
   `SettingsPage` supplies this by default; standalone settings sheets apply it

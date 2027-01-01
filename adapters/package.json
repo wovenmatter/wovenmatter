@@ -1,0 +1,16 @@
+{
+  "name": "wovenmatter-adapters",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "description": "The ACP adapters Woven Matter ships. Each drives the person's own CLI, so the CLI builds their packages offer as optional dependencies are never installed.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": ">=0.120.1",
+    "@agentclientprotocol/codex-acp": ">=2.18.0"
+  }
+}

@@ -54,10 +54,8 @@ public final class PiDurableRuntime: LocalModelDiscovery {
     if start.sessionID == "options" { childEnvironment["WOVEN_PI_DISCOVERY"] = "1" }
     let profile = ACPProfile(
       kind: .piDurable, executable: node, arguments: [entry.path], environment: childEnvironment,
-      launchFiles: { [data, agent, entry] in
-        let manifest = "node_modules/@earendil-works/pi-durable/package.json"
-        return RuntimeFiles([entry.path, agent.appendingPathComponent(manifest).path,
-                             data.appendingPathComponent("sdk/current/" + manifest).path])
+      launchFiles: { [agent, entry] in
+        RuntimeFiles([entry.path, agent.appendingPathComponent("node_modules/@earendil-works/pi-durable/package.json").path])
       },
       handleRequest: { method, params in
         let secrets = credentials.current
@@ -112,18 +110,9 @@ public final class PiDurableRuntime: LocalModelDiscovery {
                          signedIn: servers.isEmpty ? signIns.map { $0.contains { $0.connected } } : true)
   }
 
-  /// Installs Pi Durable's packages when they are missing, or the latest SDK
-  /// for new sessions when they are there.
+  /// Its SDK ships with the server and changes only with it.
   public func install() async throws {
-    let modules = agent.appendingPathComponent("node_modules")
-    if !FileManager.default.fileExists(atPath: modules.path) {
-      guard let npm = ChildProcess.find("npm") else { throw RuntimeError.failed("Installing Pi Durable needs npm.") }
-      let result = await ChildProcess.run(npm, ["ci", "--omit=dev", "--omit=optional", "--no-audit", "--no-fund"],
-                                          directory: agent.path, timeout: .seconds(900))
-      guard result.status == 0 else { throw RuntimeError.failed("npm ci failed: \(result.output.suffix(2000))") }
-      return
-    }
-    _ = try await control(.object(["action": .string("update-sdk")]))
+    throw ProtocolError(.badRequest, "Pi Durable comes with Woven Matter and updates with it.")
   }
 
   // MARK: Sign-ins

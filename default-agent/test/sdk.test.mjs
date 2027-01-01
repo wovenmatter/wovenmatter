@@ -1,29 +1,29 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { sdkPackages, sdkRoot } from '../src/sdk.mjs';
+import { fileURLToPath } from 'node:url';
 
-test('an installed SDK never overrides a newer bundled dependency or mixes package graphs', t => {
-  const data = realpathSync(mkdtempSync(join(tmpdir(), 'sdk-')));
+const agent = fileURLToPath(new URL('..', import.meta.url));
+
+test('the bundled SDK runs whatever an earlier release downloaded into the data folder', t => {
+  const data = mkdtempSync(join(tmpdir(), 'sdk-'));
   t.after(() => rmSync(data, { recursive: true, force: true }));
-  const bundled = join(data, 'bundle');
-  const installed = join(data, 'sdk', 'installed');
-  function manifest(root, name, version) {
-    const folder = join(root, 'node_modules', name);
+  // A newer update, which fails if anything loads it.
+  for (const name of ['@earendil-works/pi-durable', '@earendil-works/pi-ai', '@earendil-works/pi-coding-agent', '@earendil-works/chord']) {
+    const folder = join(data, 'sdk', 'update', 'node_modules', name);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'package.json'), JSON.stringify({ version }));
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name, version: '99.0.0', main: 'index.js' }));
+    writeFileSync(join(folder, 'index.js'), "throw new Error('the earlier SDK update was loaded');");
   }
-  for (const name of sdkPackages) manifest(bundled, name, '1.9.0');
-  manifest(installed, sdkPackages[0], '1.10.0');
-  symlinkSync(installed, join(data, 'sdk', 'current'));
-  assert.equal(sdkRoot(data, bundled), bundled);
-  for (const name of sdkPackages) manifest(installed, name, '1.10.0');
-  assert.equal(sdkRoot(data, bundled), installed);
-  manifest(installed, sdkPackages[0], '1.11.0-beta.1');
-  assert.equal(sdkRoot(data, bundled), bundled);
-  manifest(installed, sdkPackages[0], '1.10.0');
-  manifest(bundled, sdkPackages[1], '1.11.0');
-  assert.equal(sdkRoot(data, bundled), bundled);
+  symlinkSync('update', join(data, 'sdk', 'current'));
+  const output = execFileSync(process.execPath, [join(agent, 'src/main.mjs'), '--control'], {
+    input: JSON.stringify({ action: 'providers' }) + '\n', encoding: 'utf8',
+    // No Claude Code to ask for its sign-in.
+    env: { HOME: data, PATH: '/usr/bin:/bin', WOVEN_PI_DATA: data },
+  });
+  const locked = JSON.parse(readFileSync(join(agent, 'package-lock.json'), 'utf8')).packages['node_modules/@earendil-works/pi-durable'].version;
+  assert.equal(JSON.parse(output).result.sdkVersion, locked);
 });

@@ -1,0 +1,15 @@
+{
+  "name": "wovenmatter-build-npm-repairs",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=26"
+  },
+  "description": "Security repairs for the npm that builds the app, which never ships. Its pacote needs the tar 7 extraction stream. Review the pin with each npm update as described in docs/DEPENDENCIES.md.",
+  "dependencies": {
+    "glob": ">=15.0.21",
+    "minimatch": ">=11.0.33",
+    "postcss-selector-parser": ">=7.2.1",
+    "tar": "7.5.24"
+  }
+}

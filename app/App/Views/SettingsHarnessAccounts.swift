@@ -90,13 +90,15 @@ struct SettingsRemoteHarnessSoftware: View {
                         ?? "Checking",
                     tone: harness?.isInstalled == true ? .good : harness == nil || harness?.state == .settingUp ? .neutral : .warning
                 ) {
-                    if let harness, !harness.isInstalled, harness.state != .unavailable {
-                        // Installing again also installs a missing adapter.
+                    if harness?.needsAdapter == true {
+                        // The CLI is here; its adapter comes with Woven Matter.
+                        EmptyView()
+                    } else if let harness, !harness.isInstalled, harness.state != .unavailable {
                         Button(installing ? "Installing…" : (harness.failureCount > 0 ? "Retry install" : "Install")) {
                             model.install(runtimeKind, on: machine.id)
                         }
                         .buttonStyle(SettingsQuietButtonStyle())
-                        .disabled(busy || harness.state == .settingUp)
+                        .disabled(busy)
                         .accessibilityLabel("Install " + runtimeKind.displayName)
                     } else {
                         SettingsHarnessUpdateButton(model: model, runtimeKind: runtimeKind, machineID: machine.id)
