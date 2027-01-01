@@ -278,6 +278,7 @@ const replies = {
 /** The other variants of replies that have two. */
 const replyVariants = {
   "reply.message.send.duplicate": { duplicate: true },
+  "reply.message.send.waiting": { duplicate: true, waiting: true },
 } satisfies Record<string, Replies["message.send"]>;
 
 const host = <M extends HostMethod>(method: M, params: HostMethods[M]["params"], data: HostMethods[M]["data"]) => ({

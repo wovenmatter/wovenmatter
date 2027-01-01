@@ -874,12 +874,7 @@ private struct ChannelConversationPane: View {
     }
 
     private func send() {
-        let draft = channels.drafts[key]
-        guard !draft.message.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
-        following = true
-        // Cleared on the way out so typing keeps working; put back if the server refuses it.
-        channels.drafts[key] = ChannelDraftStore.Draft()
-        Task { await controller.send(draft, context: context?.promptContext) }
+        if controller.send(context: context?.promptContext) != nil { following = true }
     }
 
     private func stop() {

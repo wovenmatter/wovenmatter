@@ -1193,3 +1193,17 @@ private func saveChannelChat(_ library: Library) async throws -> String {
   try await laptop.delete("machines", id: mac.machineID)
   #expect(try await laptop.runnableSchedules(held: []).map(\.entry.id) == [id])
 }
+
+/// A save made only over what is stored writes nothing when that is what it says already, so it never
+/// counts as newer than an edit another machine made meanwhile.
+@Test func aSaveOverTheSameValueIsNoNewerEdit() async throws {
+  let a = try await makeLibrary("a"), b = try await makeLibrary("b")
+  try await a.setSetting("theme", to: .string("dark"))
+  try await sync(b, from: a)
+  try await b.setSetting("theme", to: .string("light"))
+  try await Task.sleep(for: .milliseconds(5))
+  #expect(try await a.setSetting("theme", to: .string("dark"), replacing: .string("dark")).value == .string("dark"))
+  try await sync(a, from: b)
+  try await sync(b, from: a)
+  for library in [a, b] { #expect(try await library.setting("theme")?.value == .string("light")) }
+}

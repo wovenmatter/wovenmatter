@@ -158,6 +158,53 @@ describe("the library copy", () => {
     expect(library.purged).toEqual([channel.id]);
   });
 
+  it("still tells the library of a purge after a restart", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    library.failPurge = true;
+    await server.request("channels.purge", { channelId: channel.id });
+    await server.close();
+    await app.close();
+    library.failPurge = false;
+    app = await startTestRuntime(dir.path, { models: echoModels().models, mirror: { debounceMs: 10, sweepMs: 60_000 } });
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => library.purged.length === 1);
+    expect(library.purged).toEqual([channel.id]);
+    // Told: not again.
+    await server.close();
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => server.calls("mirror.checkpoints").length > 0);
+    await app.mirror.sweep();
+    expect(library.purged).toEqual([channel.id]);
+  });
+
+  it("never takes a channel for purged that is restored meanwhile, or that it does not have", async () => {
+    const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Back" });
+    await say(channel.id, "hello", "echo: hello (n1)");
+    await server.request("channels.delete", { channelId: channel.id });
+    await server.until(() => library.channels.get(channel.id)?.at(-1)?.channel.deleted === true);
+    await server.close();
+
+    // The person restores it just after the look for a live one.
+    const { registry } = app.manager;
+    const get = registry.get.bind(registry);
+    vi.spyOn(registry, "get").mockImplementation(async (id) => {
+      const found = await get(id);
+      if (id === channel.id && !found) await registry.restore(id);
+      return found;
+    });
+    // As after a lost or empty database, or one an import has not filled yet.
+    library.checkpoints.channels["0190a000-0000-4000-8000-000000000001"] = 7;
+    server = await FakeServer.open(app.socket, library.handlers());
+    await server.until(() => server.calls("mirror.checkpoints").length > 0);
+    await app.mirror.sweep();
+    await registry.restore(channel.id);
+    await app.mirror.sweep();
+    expect(await get(channel.id)).toBeDefined();
+    expect(library.purged).toEqual([]);
+  });
+
   it("purges a channel only once the library has the threads deleted just before", async () => {
     const { channel } = await server.request<{ channel: ChannelSummary }>("channels.create", { name: "Gone" });
     await say(channel.id, "hello", "echo: hello (n1)");
@@ -366,10 +413,12 @@ describe("a channel's turns in the library", () => {
     try {
       await send("look it up", "a");
       await server.until(() => server.calls("tools.call").length > 0);
-      // Already said, and then one that waits for the running tool.
-      expect(await send("look it up", "a")).toMatchObject({ duplicate: true });
+      // Already said, and then one that waits for the running tool: each answer says which.
+      const said = await send("look it up", "a");
+      expect(said).toMatchObject({ duplicate: true });
+      expect(said).not.toHaveProperty("waiting");
       await send("again", "b");
-      expect(await send("again", "b")).toMatchObject({ duplicate: true });
+      expect(await send("again", "b")).toMatchObject({ duplicate: true, waiting: true });
       // The same words on purpose.
       await send("again", "c");
       await server.until(() => waiting().at(-1)?.length === 2);

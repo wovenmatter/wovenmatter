@@ -83,28 +83,71 @@ describe("the settings every machine's channels share", () => {
 });
 
 describe("SettingsStore", () => {
-  it("writes nothing when nothing changes, and gives up on settings that never stop changing", async () => {
-    const library = new Library();
-    const store = new SettingsStore(parseSettings({ userName: "Sam" }), async (settings, replacing) =>
-      library.write({ settings, replacing }).settings);
-    // What an earlier release kept here is saved once, and never over what the library has.
-    await store.update((current) => current);
-    expect(library.value).toMatchObject({ userName: "Sam" });
-    await store.update((current) => current);
-    expect(library.writes).toBe(1);
+  const settings = (input: unknown) => JSON.parse(JSON.stringify(parseSettings(input))) as Record<string, unknown>;
+  const open = (library: Library, start: unknown) =>
+    new SettingsStore(parseSettings(start), async (value, replacing) => library.write({ settings: value, replacing }).settings, library.value);
 
+  it("gives up on settings that never stop changing", async () => {
     const busy = new SettingsStore(parseSettings({}), async () => ({ userName: `${Math.random()}` }));
     await expect(busy.update((current) => ({ ...current, accountNotes: "Mine" }))).rejects.toThrow("kept changing");
     expect(busy.current.accountNotes).toBe("");
   });
 
+  it("never saves over another machine's edit after a save that failed on it", async () => {
+    for (const failure of ["the change", "the library", "the attempts"]) {
+      const library = new Library();
+      library.value = settings({ userName: "Sam" });
+      let fails = false;
+      const store = new SettingsStore(
+        parseSettings(library.value),
+        async (value, replacing) => {
+          if (fails && failure === "the library" && isDeepStrictEqual(replacing, library.value)) throw new Error("away");
+          const held = library.write({ settings: value, replacing }).settings;
+          if (fails && failure === "the attempts") library.edit((value) => { value.accountNotes = `${library.writes}`; });
+          return held;
+        },
+        library.value,
+      );
+      const heard: string[] = [];
+      store.onReplace((next) => void heard.push(next.userName));
+      library.edit((value) => { value.userName = "Alex"; });
+      fails = true;
+      await expect(
+        store.update((current) => {
+          if (failure === "the change" && current.userName === "Alex") throw new Error("not on these");
+          return { ...current, accountNotes: "One plan" };
+        }),
+        failure,
+      ).rejects.toThrow();
+      fails = false;
+      // What it found applies here, as if it had been told.
+      expect(store.current.userName, failure).toBe("Alex");
+      expect(heard[0], failure).toBe("Alex");
+      await store.update((current) => ({ ...current, accountNotes: "Two plans" }));
+      expect(library.value, failure).toMatchObject({ userName: "Alex", accountNotes: "Two plans" });
+    }
+  });
+
+  it("saves a choice that is the same here but not in the library", async () => {
+    const library = new Library();
+    library.value = settings({ userName: "Sam" });
+    const store = open(library, library.value);
+    library.edit((value) => { value.userName = "Alex"; });
+    await store.update((current) => ({ ...current, userName: "Sam" }));
+    expect(library.value).toMatchObject({ userName: "Sam" });
+    expect(store.current.userName).toBe("Sam");
+  });
+
   it("carries an earlier release's settings over only where the library has none", async () => {
     const library = new Library();
-    library.value = JSON.parse(JSON.stringify(parseSettings({ userName: "Alex" })));
-    const store = new SettingsStore(parseSettings({ userName: "Sam" }), async (settings, replacing) =>
-      library.write({ settings, replacing }).settings);
-    await store.update((current) => current);
+    await open(library, { userName: "Sam" }).update((current) => current);
+    expect(library.value).toMatchObject({ userName: "Sam" });
+
+    library.value = settings({ userName: "Alex" });
+    const late = new SettingsStore(parseSettings({ userName: "Sam" }), async (value, replacing) =>
+      library.write({ settings: value, replacing }).settings);
+    await late.update((current) => current);
     expect(library.value).toMatchObject({ userName: "Alex" });
-    expect(store.current.userName).toBe("Alex");
+    expect(late.current.userName).toBe("Alex");
   });
 });

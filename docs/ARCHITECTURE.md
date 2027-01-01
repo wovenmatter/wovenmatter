@@ -1764,10 +1764,12 @@ keeps it for all its channels.
   while the channel works, once its running tools finish. The runtime names the messages
   queued behind the running turn (`waiting`, as the chat is opened and whenever they change),
   so one that came too long ago to be on the page is not left faded, and one a stop on any
-  device withdrew goes. While the channel's machine is away it stays, unless the saved chat has it.
-- A message whose answer was lost goes back to the composer. Sent again unchanged it keeps its
-  id, and the runtime, which finds it by that id in the channel's own tables, adds it once. When the
-  app hears before then that the channel has it, it leaves the composer.
+  device withdrew goes. While the channel's machine is away it stays.
+- A message has one id for life, and only by it does the app know it again, never by what it says.
+  One whose answer was lost goes back to the composer and keeps its id while nobody touches it there and
+  everything it is sent with is the same, the contents of attached notes and chats included. The runtime
+  finds it by that id in the channel's own tables and adds it once, and its answer says whether it still
+  waits. When the app hears before then that the channel has it, it leaves the composer, if untouched.
 - A channel has Pi Durable's checklist tool (`default-agent/src/checklist.mjs`,
   which both run). The runtime sends the running turn's checklist as a `plan`,
   apart from the entries, and reads it back from the transcript for whoever
@@ -1859,7 +1861,8 @@ keeps it for all its channels.
   matter. Purging the channel keeps the record and adds one for the whole channel, under its
   id alone, which does the same for its main chat and every thread, so a chat only a machine that was
   away still holds does not return. Only the machine that runs the channel makes it, never a move or
-  the Trash. The runtime first saves what the
+  the Trash, and only for a purge the person asked for: the runtime notes it in the same transaction
+  and tells the library until that has it. A channel the runtime merely lacks is never taken for one. The runtime first saves what the
   library lacks, and refuses the purge when it cannot or when the channel's
   deletions changed meanwhile. The deleted threads, their times and
   the delivery ids of reports go with a channel that moves. A machine that

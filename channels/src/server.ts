@@ -568,7 +568,7 @@ class Connection {
             ? { ...request.from, ...(request.report ? { source: "subagent", outcome: request.report } : {}) }
             : request.outsideAgent ? { name: request.outsideAgent } : undefined;
           const submit = async () => {
-            const { conversation, submission, repeated, acceptedAt } = await target.send(
+            const { conversation, submission, repeated, waiting, acceptedAt } = await target.send(
               request.text,
               request.conversationId,
               0,
@@ -587,7 +587,7 @@ class Connection {
                 ...(request.clientId ? { clientId: request.clientId } : {}),
               },
             );
-            if (repeated) return { duplicate: true as const, acceptedAt };
+            if (repeated) return { duplicate: true as const, ...(waiting ? { waiting: true as const } : {}), acceptedAt };
             return { conversationId: conversation.id, submissionId: submission.id, acceptedAt };
           };
           // A timer always goes to the same conversation, which knows its id.

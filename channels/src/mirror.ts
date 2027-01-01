@@ -211,7 +211,7 @@ export class LibraryMirror {
   /** Every channel (deleted ones too). */
   async sweep(): Promise<void> {
     const registry = this.#manager.registry;
-    // Read even with no channels here: it drops the copies of channels purged while the server was away.
+    // Read even with no channels here: it tells of the channels purged while the server was away.
     if (!this.#closed && this.#host.connected) await this.#loadCheckpoints().catch(() => {});
     const ids = [
       ...(await registry.list().catch(() => [])),
@@ -235,10 +235,14 @@ export class LibraryMirror {
     }
   }
 
-  /** The user purged a channel: the server drops its copy. A failure is retried on the next connection. */
+  /**
+   * The user purged a channel: the server drops its copy, and every library keeps its chats out for good. Only
+   * what the purge itself noted is told, never that a channel is missing here. A failure is retried on the next connection.
+   */
   async purged(channelId: string): Promise<void> {
     try {
       await this.#host.call("mirror.purge", { channelId });
+      await this.#manager.registry.purgeTold(channelId);
       (await this.#checkpoints)?.channels.delete(channelId);
       this.#meta.delete(channelId);
       this.#deleted.delete(channelId);
@@ -295,11 +299,8 @@ export class LibraryMirror {
     this.#checkpoints ??= (async () => {
       const reply = await this.#host.call("mirror.checkpoints", {});
       const channels = new Map(Object.entries(reply.channels ?? {}).map(([id, at]) => [id, Number(at) || 0]));
-      // A channel the server holds that is gone here was purged while the server was away.
-      const registry = this.#manager.registry;
-      for (const id of channels.keys()) {
-        if (!(await registry.get(id)) && !(await registry.deletedAt(id))) void this.purged(id);
-      }
+      // Purged while the server was away.
+      for (const id of await this.#manager.registry.purged()) void this.purged(id);
       return { channels };
     })();
     const pending = this.#checkpoints;

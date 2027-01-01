@@ -24,6 +24,8 @@ export const THREADS_TABLE = "channel_threads";
  * to the library names them (`MirrorChannel.deletedThreads`), so its copies go too.
  */
 export const DELETED_THREADS_TABLE = "channel_deleted_threads";
+/** Channels the user purged that the library has not been told of yet. */
+const PURGED_TABLE = "channel_purged";
 /** Free-text notes, e.g. the user's plans and comfort spend (`account`), which every channel reads. */
 export const NOTES_TABLE = "channel_notes";
 /** The `channel_notes` records of what channels call the user and of the account notes, as earlier releases kept them. */
@@ -222,6 +224,7 @@ export class ChannelRegistry {
         deleted_at INTEGER,
         PRIMARY KEY (channel_id, conversation_id)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS ${PURGED_TABLE} (id TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS ${NOTES_TABLE} (
         name TEXT PRIMARY KEY,
         text TEXT NOT NULL,
@@ -630,8 +633,8 @@ export class ChannelRegistry {
   /**
    * Permanently remove a soft-deleted channel (the user's purge), in one transaction: every schema
    * object under its own prefix (its Pi Durable session: conversations, threads' entries, tasks,
-   * documents, schema version), its thread rows and its registry row (profile assignment). Returns the dropped
-   * tables, or undefined (nothing touched) for an unknown or live channel. Throws, touching nothing,
+   * documents, schema version), its thread rows and its registry row (profile assignment). The same transaction
+   * notes it for the library (`purged`). Returns the dropped tables, or undefined (nothing touched) for an unknown or live channel. Throws, touching nothing,
    * when its `deletions` are not those told.
    */
   async purge(id: string, told: string): Promise<string[] | undefined> {
@@ -661,8 +664,19 @@ export class ChannelRegistry {
       await tx.run(`DELETE FROM ${MEMORY_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${DELIVERIES_TABLE} WHERE channel_id = ?`, id);
       await tx.run(`DELETE FROM ${CHANNELS_TABLE} WHERE id = ?`, id);
+      await tx.run(`INSERT OR IGNORE INTO ${PURGED_TABLE} (id) VALUES (?)`, id);
       return tables;
     });
+  }
+
+  /** The channels purged here that the library may still hold. A channel that is only missing is never one. */
+  async purged(): Promise<string[]> {
+    return (await this.#db.all<{ id: string }>(`SELECT id FROM ${PURGED_TABLE} ORDER BY id`)).map((row) => row.id);
+  }
+
+  /** The library was told of the channel's purge. */
+  async purgeTold(id: string): Promise<void> {
+    await this.#db.run(`DELETE FROM ${PURGED_TABLE} WHERE id = ?`, id);
   }
 
   async addThread(thread: ThreadRecord): Promise<void> {

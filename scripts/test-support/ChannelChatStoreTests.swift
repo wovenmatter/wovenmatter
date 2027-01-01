@@ -27,6 +27,10 @@ final class ServerConnection {
     var running = true
     /// The next answer is lost with its connection.
     var losesAnswer = false
+    /// What it was sent with.
+    private(set) var contents: [[String: JSONValue]] = []
+    /// Events that are behind the answers.
+    private var held: [String]?
     let window = 200
     private(set) var sends = 0
     /// The connection dropped, until the chat is opened on it again.
@@ -59,12 +63,12 @@ final class ServerConnection {
     private var waiting: String { "[" + queue.map { "\"\($0.name)\"" }.joined(separator: ",") + "]" }
     private func decode<T: Decodable>(_ json: String) -> T { try! JSONDecoder().decode(T.self, from: Data(json.utf8)) }
 
-    /// What a page of the newest entries shows.
-    func open() {
+    /// What a page of the newest entries shows. `saying`: the queue as it was a moment ago.
+    func open(saying queued: [String]? = nil) {
         dropped = false
         let page = entries.suffix(window).map(wire).joined(separator: ",")
         follower?.opened(ChannelsOpened(status: ChannelsStatus(machineID: "m", state: .ready), opened: decode("""
-            {"channelId":"c","conversationId":1,"mainConversationId":1,"entries":[\(page)],"running":\(running),"waiting":\(waiting)}
+            {"channelId":"c","conversationId":1,"mainConversationId":1,"entries":[\(page)],"running":\(running),"waiting":\(queued == nil ? waiting : "[]")}
             """)))
     }
 
@@ -72,21 +76,32 @@ final class ServerConnection {
 
     private func push(_ event: String) {
         guard !dropped else { return }
+        if held != nil { held?.append(event); return }
         follower?.event(.message(decode(#"{"type":"event","channelId":"c","conversationId":1,"event":\#(event)}"#)))
     }
 
-    func send(_ text: String, _ name: String) throws -> JSONValue {
+    func holdEvents() { held = [] }
+    func releaseEvents() {
+        let events = held ?? []
+        held = nil
+        for event in events { push(event) }
+    }
+
+    func send(_ fields: [String: JSONValue]) throws -> JSONValue {
+        let text = fields["text"]?.string ?? "", name = fields["clientId"]?.string ?? ""
         sends += 1
         let again = queue.contains { $0.name == name } || entries.contains { $0.name == name }
         let lost = losesAnswer
         losesAnswer = false
         if lost { dropped = true }
         if !again {
+            contents.append(fields)
             queue.append((text, name))
             if running { push(#"{"kind":"waiting","waiting":\#(waiting)}"#) } else { receive() }
         }
         if lost { throw ClientError.notConnected }
-        return again ? .object(["duplicate": .bool(true)]) : .object([:])
+        guard again else { return .object([:]) }
+        return .object(["duplicate": .bool(true)].merging(queue.contains { $0.name == name } ? ["waiting": .bool(true)] : [:]) { $1 })
     }
 
     /// The running turn takes what waits.
@@ -109,8 +124,8 @@ final class ServerConnection {
     }
 
     /// Later messages, from elsewhere.
-    func say(_ count: Int) {
-        for _ in 0..<count { entries.append((next, "later", "other-\(next)")); next += 1 }
+    func say(_ count: Int, _ text: String = "later") {
+        for _ in 0..<count { entries.append((next, text, "other-\(next)")); next += 1 }
     }
 }
 
@@ -126,16 +141,23 @@ final class ChannelsStore {
     func apply(_ status: ChannelsStatus) {}
     func threads(for channelID: String) -> [ChannelThread] { [] }
     func loadThreads(channelID: String) async {}
-    func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] { [] }
+    /// What the attached note says now.
+    var note = "first"
+    func attachments(_ drafts: [AgentMessageAttachmentDraft], for channelID: String) async throws -> [Attachment] {
+        drafts.map { _ in Attachment(name: "Note.md", mimeType: "text/markdown", digest: note, size: 1) }
+    }
     func savedChat(channelID: String, conversationID: Int?) -> SavedChannelChat? {
         SavedChannelChat(session: Session(id: "s", machineID: "m", runtime: .channels, title: "Ada", folderID: nil, archived: false,
                                           goal: nil, createdAt: Date()), channelID: channelID,
                          conversationID: 1, kind: .main, parentConversationID: nil)
     }
+    /// Runs once, as the next message goes out.
+    var beforeSending: (() async -> Void)?
     func call(_ type: String, _ fields: [String: JSONValue]) async throws -> JSONValue {
+        if type == "message.send", let before = beforeSending { beforeSending = nil; await before() }
         guard server.live else { throw ClientError.notConnected }
         switch type {
-        case "message.send": return try server.send(fields["text"]?.string ?? "", fields["clientId"]?.string ?? "")
+        case "message.send": return try server.send(fields)
         case "conversation.abort": server.stop(); return .object([:])
         default: throw ClientError.notConnected
         }
@@ -171,11 +193,9 @@ struct ChannelChatStoreTests {
     }
 
     /// As each app's Send button does.
-    func send(_ text: String? = nil) async {
+    func send(_ text: String? = nil, context: String? = nil) async {
         if let text { channels.drafts[key].text = text }
-        let draft = channels.drafts[key]
-        channels.drafts[key] = ChannelDraftStore.Draft()
-        await chat.send(draft, context: nil)
+        await chat.send(context: context)?.value
     }
 
     func disconnect() async {
@@ -192,7 +212,12 @@ struct ChannelChatStoreTests {
 
     static func main() async {
         await sentAgain()
+        await onlyWhatWasSent()
+        await onlyUntouched()
         await keptWhileAway()
+        await neverByItsWords()
+        await lostWithTheSameWordsThere()
+        await repeatedWhileQueued()
         await goneWhenItWillNotCome()
     }
 
@@ -250,9 +275,67 @@ struct ChannelChatStoreTests {
         precondition(test.server.entries.filter { $0.text == "Hello" }.count == 1 && test.faded.isEmpty && test.composer.isEmpty)
     }
 
+    /// Sent again with anything else in it, it is another message, however alike the draft looks.
+    static func onlyWhatWasSent() async {
+        for edited in [true, false] {
+            let test = await opened()
+            test.channels.drafts[test.key].attachments = [.reference(.init(kind: .note, resourceID: "n", titleSnapshot: "Note"))]
+            test.server.losesAnswer = true
+            await test.send("Read this")
+            precondition(test.channels.drafts[test.key].attachments.count == 1)
+            if edited { test.channels.note = "second" }
+            await test.send()
+            let digests = test.server.contents.map { try? $0["attachments"]?.decode([Attachment].self).first?.digest }
+            precondition(digests == (edited ? ["first", "second"] : ["first"]), "\(digests)")
+            precondition(test.faded == ["Read this"])
+            test.server.open()
+            test.server.receive()
+            precondition(test.faded.isEmpty && test.shown.count == (edited ? 2 : 1))
+        }
+        // What the person was looking at goes with it too.
+        let test = await opened()
+        test.server.losesAnswer = true
+        await test.send("Sum this up", context: "Plan A")
+        await test.send(context: "Plan B")
+        precondition(test.server.contents.map { $0["context"]?.string } == ["Plan A", "Plan B"])
+    }
+
+    /// The draft put back is the same message only while nobody touched it, whatever it says.
+    static func onlyUntouched() async {
+        func lost() async -> Self {
+            let test = await opened()
+            test.server.losesAnswer = true
+            await test.send("Yes")
+            return test
+        }
+        // Cleared and written again on purpose: it stays when the first is heard of, and is sent beside it.
+        var test = await lost()
+        test.channels.drafts[test.key].text = ""
+        test.channels.drafts[test.key].text = "Yes"
+        await test.disconnect()
+        await test.reconnect()
+        precondition(test.composer == "Yes" && test.faded == ["Yes"])
+        await test.send()
+        test.server.receive()
+        precondition(test.shown == ["Yes", "Yes"] && test.faded.isEmpty)
+
+        for changed in ["Yes ", " Yes", "Yes"] {
+            test = await lost()
+            test.channels.drafts[test.key].text = ""
+            test.channels.drafts[test.key].text = changed
+            await test.send()
+            precondition(test.server.queue.count == 2, changed)
+        }
+        // An editor that writes back what it shows touches nothing.
+        test = await lost()
+        test.channels.drafts[test.key].text = "Yes"
+        await test.send()
+        precondition(test.server.queue.count == 1)
+    }
+
     /// A waiting message stays faded while its machine is away, until it is known to have arrived.
     static func keptWhileAway() async {
-        var test = await opened()
+        let test = await opened()
         await test.send("Hello")
         await test.send("Hello")
         precondition(test.faded == ["Hello", "Hello"])
@@ -262,19 +345,45 @@ struct ChannelChatStoreTests {
         precondition(test.faded == ["Hello", "Hello"])
         test.server.receive()
         precondition(test.faded.isEmpty && test.shown == ["Hello", "Hello"])
+    }
 
-        // It arrived as the machine went away: the saved copy has it, beside the same words said before.
-        test = await opened()
+    /// Only its own id says that a message arrived, never the same words from another device.
+    static func neverByItsWords() async {
+        let test = await opened()
         await test.send("Hello")
-        test.server.receive()
-        await test.send("Hello")
-        await test.send("Hello")
-        test.server.disconnect()
-        let last = test.server.queue.removeLast()
-        test.server.receive()
-        test.server.queue = [last]
+        test.server.say(1, "Hello")
         await test.disconnect()
-        precondition(test.shown == ["Hello", "Hello"] && test.faded == ["Hello"])
+        precondition(test.shown == ["Hello"] && test.faded == ["Hello"])
+        await test.reconnect()
+        precondition(test.faded == ["Hello"])
+    }
+
+    /// Nor do they keep a draft that never got there from coming back.
+    static func lostWithTheSameWordsThere() async {
+        let test = await opened()
+        test.server.say(1, "Hello")
+        test.channels.beforeSending = { [chat = test.chat, server = test.server] in
+            server.disconnect()
+            chat.reopen()
+            while chat.loading { try? await Task.sleep(for: .milliseconds(1)) }
+        }
+        await test.send("Hello")
+        precondition(test.composer == "Hello" && test.faded.isEmpty)
+    }
+
+    /// The answer to a repeat can be ahead of the news that it is queued.
+    static func repeatedWhileQueued() async {
+        let test = await opened()
+        test.server.losesAnswer = true
+        await test.send("Hello")
+        test.server.open(saying: [])
+        test.server.holdEvents()
+        await test.send()
+        precondition(test.faded == ["Hello"])
+        test.server.releaseEvents()
+        precondition(test.faded == ["Hello"])
+        test.server.receive()
+        precondition(test.faded.isEmpty && test.shown == ["Hello"])
     }
 
     /// It is gone once a stop on any device withdrew it, and when it came long before the chat is opened again.

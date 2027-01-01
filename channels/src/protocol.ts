@@ -512,13 +512,13 @@ export type Replies = {
   "conversation.goal": { conversationId: number; goal?: string };
   /**
    * `acceptedAt`: when a message with a delivery id was added, in epoch milliseconds. `duplicate`: a retry of one
-   * already accepted, then. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
+   * already accepted, then, and `waiting` when it is still queued, so its entry is yet to come. `busy` and `expired`: not sent, as `whenBusy` and `expiresAt` asked. `notRunning`: a
    * timer's message is refused, as the channel does not run here now: it is stopped for a move, in the Trash or not
    * on this machine. `pending`: a timer's message sent before with the same id still waits.
    */
   "message.send":
     | { conversationId: number; submissionId: number; acceptedAt?: number }
-    | { duplicate: true; acceptedAt?: number }
+    | { duplicate: true; waiting?: true; acceptedAt?: number }
     | { busy: true }
     | { expired: true }
     | { notRunning: "moving" | "deleted" | "unknown" }

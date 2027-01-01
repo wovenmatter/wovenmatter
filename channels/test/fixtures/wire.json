@@ -1267,6 +1267,10 @@
   "reply.message.send.duplicate": {
     "duplicate": true
   },
+  "reply.message.send.waiting": {
+    "duplicate": true,
+    "waiting": true
+  },
   "host.credentials": {
     "type": "host",
     "id": "h-credentials",

@@ -34,17 +34,19 @@ const ATTEMPTS = 20;
  * settings live in memory only.
  */
 export class SettingsStore {
-  #current: RawSettings;
-  /** What the library held when last heard of, as it is written there; null for none. */
-  #stored: unknown;
+  /**
+   * The settings, and the library's value they were read from or saved as (null for none), which the next
+   * save is compared with. Only ever replaced together: a save compared with a value newer than the
+   * settings it was made on would overwrite it.
+   */
+  #held: { readonly settings: RawSettings; readonly stored: unknown };
   readonly #persist: PersistSettings | undefined;
   readonly #listeners = new Set<(next: RawSettings, previous: RawSettings) => void | Promise<void>>();
   #queue: Promise<unknown> = Promise.resolve();
 
-  /** `stored`: what the library holds, when `current` was read from it. */
-  constructor(current: RawSettings, persist?: PersistSettings, stored: unknown = null) {
-    this.#current = current;
-    this.#stored = stored ?? null;
+  /** `stored`: what the library holds, when `settings` was read from it. */
+  constructor(settings: RawSettings, persist?: PersistSettings, stored: unknown = null) {
+    this.#held = { settings, stored: stored ?? null };
     this.#persist = persist;
   }
 
@@ -53,33 +55,26 @@ export class SettingsStore {
   }
 
   get current(): RawSettings {
-    return this.#current;
+    return this.#held.settings;
   }
 
   /** `change` is made on the newest settings the library has, so it may be called more than once. */
   update(change: (current: RawSettings) => RawSettings): Promise<RawSettings> {
-    const run = this.#queue.then(async () => {
-      const previous = this.#current;
-      let base = previous;
+    return this.#inTurn(async () => {
       for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-        const next = parseSettings(change(base));
-        // As it travels, to compare with what comes back.
+        const { settings, stored } = this.#held;
+        const next = parseSettings(change(settings));
+        // As it travels, to compare with what comes back. Saved also when nothing seems to change: only the library knows.
         const value: unknown = JSON.parse(JSON.stringify(next));
-        if (this.#persist && !isDeepStrictEqual(value, this.#stored)) {
-          this.#stored = (await this.#persist(value, this.#stored)) ?? null;
-          if (!isDeepStrictEqual(value, this.#stored)) {
-            base = parseSettings(this.#stored ?? {}, "shared settings");
-            continue;
-          }
+        const now = this.#persist ? ((await this.#persist(value, stored)) ?? null) : value;
+        if (isDeepStrictEqual(now, value)) {
+          this.#held = { settings: next, stored: now };
+          return next;
         }
-        this.#current = next;
-        if (base !== previous) for (const listener of this.#listeners) await listener(next, previous);
-        return next;
+        await this.#take(now, parseSettings(now ?? {}, "shared settings"));
       }
       throw new Error("The shared settings kept changing. Try again.");
     });
-    this.#queue = run.catch(() => {});
-    return run;
   }
 
   /** Called after a change from another machine, also one found by `update`, with the settings before it. */
@@ -93,15 +88,19 @@ export class SettingsStore {
    * it unless it is what this store holds already; returns whether it did.
    */
   replace(input: unknown): Promise<boolean> {
-    const run = this.#queue.then(async () => {
-      const next = parseSettings(input);
-      this.#stored = input ?? null;
-      if (JSON.stringify(next) === JSON.stringify(this.#current)) return false;
-      const previous = this.#current;
-      this.#current = next;
-      for (const listener of this.#listeners) await listener(next, previous);
-      return true;
-    });
+    return this.#inTurn(() => this.#take(input, parseSettings(input)));
+  }
+
+  async #take(stored: unknown, settings: RawSettings): Promise<boolean> {
+    const previous = this.#held.settings;
+    this.#held = { settings, stored: stored ?? null };
+    if (JSON.stringify(settings) === JSON.stringify(previous)) return false;
+    for (const listener of this.#listeners) await listener(settings, previous);
+    return true;
+  }
+
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(work);
     this.#queue = run.catch(() => {});
     return run;
   }

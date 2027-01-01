@@ -185,13 +185,7 @@ struct ChannelChatView: View {
     }
 
     private func send() {
-        let draft = channels.drafts[key]
-        guard !draft.message.isEmpty || !draft.attachments.isEmpty, controller.isReady, !controller.sending else { return }
-        following = true
-        // Cleared on the way out so typing keeps working; put back if the channel refuses it.
-        channels.drafts[key] = ChannelDraftStore.Draft()
-        let controller = controller
-        Task { await controller.send(draft, context: nil) }
+        if controller.send(context: nil) != nil { following = true }
     }
 
     private func startThread(from entry: ChannelDisplayEntry) {
