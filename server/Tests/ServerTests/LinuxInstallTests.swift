@@ -195,14 +195,18 @@ func theInstallDownloadsChromiumOnlyWhenItsVersionIsMissing() async throws {
   #expect(FileManager.default.isExecutableFile(atPath: linked.path))
 }
 
-/// A stand-in Linux machine's Node folders. `install` runs the install's own
-/// steps for Node `version`, from unpacking it to cleaning up, with stand-ins
-/// for curl and sha256sum.
+/// A stand-in Linux machine. `install` runs the install's own Node and command
+/// steps for Node `version`, with stand-ins for curl and sha256sum.
 private struct NodeMachine {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-node-\(UUID().uuidString)").resolvingSymlinksInPath()
   var home: URL { folder.appendingPathComponent("home") }
   var root: URL { home.appendingPathComponent(".local/share/woven-server") }
-  func node(_ version: String) -> URL { root.appendingPathComponent("node/v\(version)") }
+  /// Where earlier releases unpacked Node with its npm.
+  var earlier: URL { root.appendingPathComponent("node") }
+  func earlier(_ version: String) -> URL { earlier.appendingPathComponent("v\(version)") }
+  var downloads: Int {
+    ((try? String(contentsOf: folder.appendingPathComponent("downloads.log"), encoding: .utf8)) ?? "").split(separator: "\n").count
+  }
 
   func write(_ text: String, to url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -210,30 +214,25 @@ private struct NodeMachine {
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
   }
   func link(_ url: URL, to target: String) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: target)
   }
 
-  /// Node with its npm, as nodejs.org packs it and earlier releases unpacked it:
-  /// the license is the newest file.
+  /// Node with its npm, as nodejs.org packs it and earlier releases unpacked it.
   func unpack(at node: URL) throws {
     try write("#!/bin/sh\necho \(node.lastPathComponent)", to: node.appendingPathComponent("bin/node"))
-    let npm = node.appendingPathComponent("lib/node_modules/npm")
-    try write("npm", to: npm.appendingPathComponent("bin/npm-cli.js"))
-    try write("{\n  \"version\": \"1.0.0\",\n  \"name\": \"npm\",\n  \"bin\": {}\n}", to: npm.appendingPathComponent("package.json"))
-    try write("tar", to: npm.appendingPathComponent("node_modules/tar/package.json"))
-    for tool in ["npm", "npx"] { try link(node.appendingPathComponent("bin/\(tool)"), to: "../lib/node_modules/npm/bin/\(tool)-cli.js") }
-    for path in [""] + (FileManager.default.enumerator(atPath: npm.path)?.compactMap { $0 as? String } ?? []) {
-      try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_790_000_000)],
-                                            ofItemAtPath: npm.appendingPathComponent(path).path)
-    }
     try write("license", to: node.appendingPathComponent("LICENSE"))
-    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_790_000_010)],
-                                          ofItemAtPath: node.appendingPathComponent("LICENSE").path)
+    for tool in ["npm", "npx"] {
+      try write("#!/bin/sh\necho earlier \(tool)", to: node.appendingPathComponent("lib/node_modules/npm/bin/\(tool)-cli.js"))
+      try link(node.appendingPathComponent("bin/\(tool)"), to: "../lib/node_modules/npm/bin/\(tool)-cli.js")
+    }
+    try write("tar", to: node.appendingPathComponent("lib/node_modules/npm/node_modules/tar/package.json"))
   }
   /// A command installed with that npm.
-  func command(_ name: String, in node: URL, _ script: String = "#!/bin/sh\necho own") throws {
-    try write(script, to: node.appendingPathComponent("lib/node_modules/@vendor/\(name)/cli"))
-    try link(node.appendingPathComponent("bin/\(name)"), to: "../lib/node_modules/@vendor/\(name)/cli")
+  func command(_ name: String, in node: URL, _ script: String = "#!/bin/sh\necho own", package: String? = nil) throws {
+    let package = package ?? "@vendor/\(name)"
+    try write(script, to: node.appendingPathComponent("lib/node_modules/\(package)/cli"))
+    try link(node.appendingPathComponent("bin/\(name)"), to: "../lib/node_modules/\(package)/cli")
   }
 
   func install(_ version: String) async throws {
@@ -243,157 +242,198 @@ private struct NodeMachine {
     try unpack(at: packed)
     let made = await ChildProcess.run("/usr/bin/env", ["tar", "-czf", archive.path, "-C", packed.deletingLastPathComponent().path, name])
     try #require(made.status == 0)
-    try write("#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && cp '\(archive.path)' \"$2\"; shift; done", to: stubs.appendingPathComponent("curl"))
-    try write("#!/bin/sh\necho \"good  $1\"", to: stubs.appendingPathComponent("sha256sum"))
-    // As the install does: a new release beside the old one, which it replaces once the server has stopped.
+    try write("""
+      #!/bin/sh
+      echo "$@" >> '\(folder.path)/downloads.log'
+      while [ $# -gt 0 ]; do [ "$1" = -o ] && cp '\(archive.path)' "$2"; shift; done
+      """, to: stubs.appendingPathComponent("curl"))
+    try write("#!/bin/sh\necho \"sum-\(version)  $1\"", to: stubs.appendingPathComponent("sha256sum"))
+    // As the install does: a new release beside the old one, which it then replaces.
     let script = """
       set -eu
       root="\(root.path)"
+      rm -rf "$root/release.next"
       mkdir -p "$root/release.next"
-      \(LinuxInstall.nodeStep(version: version, name: name, sha256: "good", browser: "1"))
-      \(LinuxInstall.nodeFolders)
-      \(LinuxInstall.olderCommands)
+      \(LinuxInstall.nodeStep(version: version, name: name, sha256: "sum-\(version)", browser: "1"))
+      \(LinuxInstall.commandsStep)
       rm -rf "$root/release"
       mv "$root/release.next" "$root/release"
-      \(LinuxInstall.nodeCleanup)
       echo finished
       """
     let result = await ChildProcess.run("/bin/sh", ["-c", script], environment: ["PATH": stubs.path + ":/usr/bin:/bin"])
     try #require(result.status == 0 && result.output.hasSuffix("finished\n"), "\(result.output)")
   }
 
-  /// What `command` prints when the service for Node `version` runs it by name; nil when it is not found.
-  func run(_ command: String, _ version: String) async -> String? {
-    let path = LinuxInstall.servicePath(login: "/usr/bin:/bin", unit: "woven-server", nodeVersion: version)
-      .replacingOccurrences(of: "%h", with: home.path)
+  /// The account's own folder on the search path, and the only one: what this
+  /// computer has installed never answers for the machine.
+  var account: URL { folder.appendingPathComponent("account") }
+  /// What `command` prints when the service runs it by name; nil when it is not found.
+  func run(_ command: String) async -> String? {
+    let path = LinuxInstall.servicePath(login: account.path, unit: "woven-server").replacingOccurrences(of: "%h", with: home.path)
     let result = await ChildProcess.run("/bin/sh", ["-c", "command -v \(command) >/dev/null || exit 9; \(command)"], environment: ["PATH": path])
     return result.status == 9 ? nil : result.output.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// Every file and link below `url`.
-  func files(_ url: URL) -> Set<String> {
-    Set((FileManager.default.enumerator(atPath: url.path)?.compactMap { $0 as? String } ?? []).filter {
-      let type = try? FileManager.default.attributesOfItem(atPath: url.appendingPathComponent($0).path)[.type] as? FileAttributeType
-      return type != .typeDirectory
-    })
+  /// Everything below `url`, a link by where it points and a file by its text.
+  func contents(_ url: URL) throws -> [String: String] {
+    var found: [String: String] = [:]
+    for path in FileManager.default.enumerator(atPath: url.path)?.compactMap({ $0 as? String }) ?? [] {
+      let item = url.appendingPathComponent(path)
+      switch try FileManager.default.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType {
+      case .typeDirectory?: found[path] = "folder"
+      case .typeSymbolicLink?: found[path] = "-> " + (try FileManager.default.destinationOfSymbolicLink(atPath: item.path))
+      default: found[path] = try String(contentsOf: item, encoding: .utf8)
+      }
+    }
+    return found
+  }
+  var commands: Set<String> {
+    Set((try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("release/commands").path)) ?? [])
   }
 }
 
-private let nodeAlone: Set<String> = ["bin/node", "LICENSE"]
-
-/// A fresh install unpacks Node alone. On a machine an earlier release installed,
-/// its npm goes from the Node in use, and an older Node with nothing else goes whole.
+/// The release carries Node alone, without its npm, and takes it from the
+/// release before unless the archive changed.
 @Test
-func theInstallKeepsNodeWithoutItsNPM() async throws {
+func theReleaseCarriesNodeWithoutItsNPM() async throws {
   let machine = NodeMachine()
   defer { try? FileManager.default.removeItem(at: machine.folder) }
-  try await machine.install("2")
-  #expect(machine.files(machine.root) == ["node/v2/bin/node", "node/v2/LICENSE"])
-
-  try FileManager.default.removeItem(at: machine.root)
-  for version in ["2", "1.9", "1.10"] { try machine.unpack(at: machine.node(version)) }
-  try await machine.install("2")
-  #expect(machine.files(machine.root) == ["node/v2/bin/node", "node/v2/LICENSE"])
-  #expect(!FileManager.default.fileExists(atPath: machine.node("1.9").path) && !FileManager.default.fileExists(atPath: machine.node("1.10").path))
-  #expect(!FileManager.default.fileExists(atPath: machine.node("2").appendingPathComponent("lib").path))
+  let expected: Set<String> = ["release", "release/commands", "release/commands/node", "release/node", "release/node/LICENSE",
+                               "release/node/archive-sha256", "release/node/bin", "release/node/bin/node"]
+  for (version, downloads) in [("2", 1), ("2", 1), ("3", 2)] {
+    try await machine.install(version)
+    #expect(Set(try machine.contents(machine.root).keys) == expected)
+    #expect(await machine.run("node") == "node-v\(version)-linux-x64")
+    #expect(machine.downloads == downloads)
+  }
 }
 
-/// A command someone installed with the npm of an earlier release keeps
-/// working by name after the Node in use changes, on that Node, and brings back
-/// neither the older Node nor its npm.
+/// Node folders of earlier releases stay exactly as they are and off the
+/// search path, even one of the same version with an npm someone changed. The
+/// commands someone installed there keep working by name, on the release's Node.
 @Test
-func aCommandInstalledInAnOlderNodeIsStillFound() async throws {
+func commandsInstalledWithAnEarlierReleaseAreStillFound() async throws {
   let machine = NodeMachine()
   defer { try? FileManager.default.removeItem(at: machine.folder) }
-  for version in ["1.9", "1.10", "2"] { try machine.unpack(at: machine.node(version)) }
-  try machine.command("older", in: machine.node("1.9"), "#!/usr/bin/env node")
-  try machine.command("both", in: machine.node("1.9"), "#!/bin/sh\necho 1.9")
-  try machine.command("both", in: machine.node("1.10"), "#!/bin/sh\necho 1.10")
-  try machine.command("current", in: machine.node("2"))
-  try machine.link(machine.node("1.9").appendingPathComponent("bin/nodejs"), to: "node")
-  try machine.link(machine.node("1.9").appendingPathComponent("bin/pn"), to: "../lib/node_modules/npm/bin/npm-cli.js")
+  for version in ["1.9", "1.10", "2"] { try machine.unpack(at: machine.earlier(version)) }
+  try machine.command("older", in: machine.earlier("1.9"), "#!/usr/bin/env node")
+  try machine.command("both", in: machine.earlier("1.9"), "#!/bin/sh\necho 1.9")
+  try machine.command("both", in: machine.earlier("1.10"), "#!/bin/sh\necho 1.10")
+  try machine.command("current", in: machine.earlier("2"))
+  try machine.write("#!/bin/sh\necho script", to: machine.earlier("2").appendingPathComponent("bin/script"))
+  // What must not come back, under its own name or another.
+  let changed = machine.earlier("2").appendingPathComponent("lib/node_modules/npm/bin/npm-cli.js")
+  let time = try #require(FileManager.default.attributesOfItem(atPath: changed.path)[.modificationDate] as? Date)
+  try machine.write("#!/bin/sh\necho changed", to: changed)
+  // A restored time says nothing about who wrote the file.
+  try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: changed.path)
+  try machine.link(machine.earlier("2").appendingPathComponent("bin/pn"), to: "npm")
+  try machine.link(machine.earlier("2").appendingPathComponent("bin/old-node"), to: "node")
+  try machine.command("pnpm", in: machine.earlier("2"), package: "pnpm")
+  try machine.command("packages", in: machine.earlier("2"), package: "yarn")
+  // Nor is a folder that only looks like one of theirs.
+  for name in ["v1-backup", "notes", "v"] { try machine.write("#!/bin/sh\necho other", to: machine.earlier.appendingPathComponent("\(name)/bin/other")) }
+  let before = try machine.contents(machine.earlier)
 
-  try await machine.install("2")
-  #expect(await machine.run("current", "2") == "own")
-  #expect(await machine.run("older", "2") == "v2")
-  #expect(await machine.run("both", "2") == "1.10")
-  #expect(await machine.run("node", "2") == "v2")
-  for gone in ["npm", "npx", "nodejs", "pn"] { #expect(await machine.run(gone, "2") == nil) }
-  #expect(machine.files(machine.node("1.10")) == nodeAlone.union(["bin/both", "lib/node_modules/@vendor/both/cli"]))
+  for version in ["2", "3"] {
+    try await machine.install(version)
+    #expect(machine.commands == ["node", "older", "both", "current", "script"])
+    #expect(await machine.run("node") == "node-v\(version)-linux-x64")
+    #expect(await machine.run("older") == "node-v\(version)-linux-x64")
+    #expect(await machine.run("both") == "1.10")
+    #expect(await machine.run("current") == "own")
+    #expect(await machine.run("script") == "script")
+    for gone in ["npm", "npx", "pn", "old-node", "pnpm", "packages", "other"] { #expect(await machine.run(gone) == nil, "\(gone)") }
+    #expect(try machine.contents(machine.earlier) == before)
+  }
 
-  // The next version: what was current is older now.
-  try await machine.install("3")
-  #expect(await machine.run("current", "3") == "own")
-  #expect(await machine.run("older", "3") == "node-v3-linux-x64")
-  #expect(await machine.run("npm", "3") == nil)
 }
 
-/// The cleanup removes only what an earlier release unpacked: nothing reached
-/// through a link, and nothing someone put there or changed.
+/// The account's own search path comes first, its Node and npm included, and
+/// the service falls back to a plain one for an account that reports none.
 @Test
-func theInstallLeavesWhatItDidNotUnpack() async throws {
-  let manager = FileManager.default
-  /// Installs Node 2 with what `prepare` makes, and returns what was in and outside Woven's folder before and after.
-  func check(_ prepare: (NodeMachine, _ outside: URL) throws -> Void) async throws -> (machine: NodeMachine, outsideKept: Bool) {
-    let machine = NodeMachine(), outside = machine.folder.appendingPathComponent("outside")
-    try machine.unpack(at: outside.appendingPathComponent("v1"))
-    try manager.createDirectory(at: outside.appendingPathComponent("empty/node_modules"), withIntermediateDirectories: true)
-    try manager.createDirectory(at: machine.root.appendingPathComponent("node"), withIntermediateDirectories: true)
-    try prepare(machine, outside)
-    let before = machine.files(outside)
-    try await machine.install("2")
-    #expect(await machine.run("node", "2")?.isEmpty == false)
-    return (machine, machine.files(outside).isSuperset(of: before)
-              && manager.fileExists(atPath: outside.appendingPathComponent("empty/node_modules").path))
-  }
+func theAccountsOwnCommandsComeFirst() async throws {
+  let machine = NodeMachine()
+  defer { try? FileManager.default.removeItem(at: machine.folder) }
+  try machine.unpack(at: machine.earlier("2"))
+  try machine.command("current", in: machine.earlier("2"))
+  try await machine.install("2")
+  #expect(await machine.run("current") == "own")
+  for name in ["node", "npm", "current"] { try machine.write("#!/bin/sh\necho account \(name)", to: machine.account.appendingPathComponent(name)) }
+  for name in ["node", "npm", "current"] { #expect(await machine.run(name) == "account \(name)") }
+  #expect(LinuxInstall.servicePath(login: "", unit: "u") == "/usr/local/bin:/usr/bin:/bin:%h/.local/share/u/release/commands")
+}
 
-  // Links in place of each folder on the way to the npm.
-  let node = try await check { machine, outside in
-    try manager.removeItem(at: machine.root.appendingPathComponent("node"))
-    try machine.link(machine.root.appendingPathComponent("node"), to: outside.path)
-  }
-  let version = try await check { machine, outside in try machine.link(machine.node("1"), to: outside.appendingPathComponent("v1").path) }
-  let lib = try await check { machine, outside in
-    for name in ["1", "2"] {
-      try machine.unpack(at: machine.node(name))
-      try manager.removeItem(at: machine.node(name).appendingPathComponent("lib"))
-      try machine.link(machine.node(name).appendingPathComponent("lib"), to: outside.appendingPathComponent(name == "1" ? "v1/lib" : "empty").path)
+/// An install writes only in the release it has just begun: where a link
+/// stands in place of any folder or file of an earlier release, or of this one,
+/// what it leads to keeps every name and its contents, and no command is taken
+/// from there. So does a Node folder without a usable Node.
+@Test
+func theInstallFollowsNoLinkOfAnEarlierRelease() async throws {
+  let links = [
+    "node": "", "node/v2": "", "node/v2/bin": "bin", "node/v2/bin/node": "bin/node", "node/v2/LICENSE": "LICENSE", "node/v2/lib": "lib",
+    "node/v2/lib/node_modules": "lib/node_modules", "node/v2/lib/node_modules/npm": "lib/node_modules/npm", "node.next": "",
+    "release": "", "release/node": "", "release/node/bin": "bin", "release/node/bin/node": "bin/node", "release/node/LICENSE": "LICENSE",
+    "release/node/archive-sha256": "archive-sha256", "release/commands": "bin", "release.next": "",
+  ]
+  /// What the earlier release's Node folder and the current release's hold: a
+  /// Node that runs, none, or one that does not run; each beside a license.
+  enum Node: CaseIterable, Sendable { case runs, missing, broken }
+  @Sendable func check(_ state: Node) async throws {
+    for (place, target) in links {
+      let machine = NodeMachine(), outside = machine.folder.appendingPathComponent("outside"), note: Comment = "\(place), \(state)"
+      defer { try? FileManager.default.removeItem(at: machine.folder) }
+      let release = machine.root.appendingPathComponent("release/node")
+      for folder in [machine.earlier("2"), release] {
+        try machine.unpack(at: folder)
+        try machine.write("sum-2", to: folder.appendingPathComponent("archive-sha256"))
+      }
+      // `outside` reads as any of the folders it stands in for.
+      for folder in [outside, outside.appendingPathComponent("v2"), outside.appendingPathComponent("node")] {
+        try machine.unpack(at: folder)
+        try machine.command("outside", in: folder)
+        try machine.write("sum-2", to: folder.appendingPathComponent("archive-sha256"))
+        try machine.write("someone's license", to: folder.appendingPathComponent("LICENSE"))
+      }
+      for folder in [machine.earlier("2"), release, outside, outside.appendingPathComponent("v2"), outside.appendingPathComponent("node")] {
+        let node = folder.appendingPathComponent("bin/node")
+        if state == .missing { try FileManager.default.removeItem(at: node) }
+        if state == .broken { try machine.write("#!/bin/sh\nexit 1", to: node) }
+      }
+      let link = machine.root.appendingPathComponent(place)
+      try? FileManager.default.removeItem(at: link)
+      try machine.link(link, to: target.isEmpty ? outside.path : outside.appendingPathComponent(target).path)
+      let before = try machine.contents(outside), earlier = try machine.contents(machine.earlier)
+
+      try await machine.install("2")
+      #expect(try machine.contents(outside) == before, note)
+      #expect(try machine.contents(machine.earlier) == earlier, note)
+      #expect(machine.commands == ["node"], note)
+      #expect(try machine.contents(release)["LICENSE"] == "license\n", note)
+      // The release's Node is its own file, and runs.
+      #expect(try machine.contents(release)["bin/node"]?.hasPrefix("#!/bin/sh\necho") == true, note)
+      #expect(await machine.run("node")?.isEmpty == false, note)
+      // Only a whole, real Node of the release before is used again.
+      #expect(machine.downloads == (state == .runs && !(place.hasPrefix("release") && !["release.next", "release/commands"].contains(place)) ? 0 : 1), note)
     }
   }
-  let modules = try await check { machine, outside in
-    try machine.unpack(at: machine.node("2"))
-    try manager.removeItem(at: machine.node("2").appendingPathComponent("lib/node_modules"))
-    try machine.link(machine.node("2").appendingPathComponent("lib/node_modules"), to: outside.appendingPathComponent("v1/lib/node_modules").path)
+  try await withThrowingTaskGroup(of: Void.self) { group in
+    for state in Node.allCases { group.addTask { try await check(state) } }
+    try await group.waitForAll()
   }
-  let npm = try await check { machine, outside in
-    try machine.unpack(at: machine.node("2"))
-    try manager.removeItem(at: machine.node("2").appendingPathComponent("lib/node_modules/npm"))
-    try machine.link(machine.node("2").appendingPathComponent("lib/node_modules/npm"), to: outside.appendingPathComponent("v1/lib/node_modules/npm").path)
-  }
-  // The links themselves are someone's too, and no command behind one joins the search path.
-  for each in [node, version, lib, modules, npm] {
-    defer { try? manager.removeItem(at: each.machine.folder) }
-    #expect(each.outsideKept)
-  }
-  #expect(!version.machine.files(version.machine.root).contains { $0.hasPrefix("release/commands/") })
+}
 
-  // Files of someone's own, and an npm they changed.
-  let own = try await check { machine, _ in
-    try machine.write("mine", to: machine.root.appendingPathComponent("node/notes/a.txt"))
-    try machine.write("mine", to: machine.root.appendingPathComponent("node/v1-backup/bin/node"))
-    try machine.write("mine", to: machine.root.appendingPathComponent("node/v0/a.txt"))
-    try machine.unpack(at: machine.node("1"))
-    try machine.write("mine", to: machine.node("1").appendingPathComponent("a.txt"))
-    try machine.unpack(at: machine.node("1.1"))
-    try machine.write("mine", to: machine.node("1.1").appendingPathComponent("lib/node_modules/npm/a.txt"))
-    try machine.unpack(at: machine.node("1.2"))
-    try machine.write("{\n  \"name\": \"other\",\n}", to: machine.node("1.2").appendingPathComponent("lib/node_modules/npm/package.json"))
-  }
-  defer { try? manager.removeItem(at: own.machine.folder) }
-  let kept = own.machine.files(own.machine.root.appendingPathComponent("node"))
-  #expect(kept.isSuperset(of: ["notes/a.txt", "v1-backup/bin/node", "v0/a.txt", "v1/a.txt", "v1/bin/node", "v1.1/lib/node_modules/npm/a.txt",
-                               "v1.1/lib/node_modules/npm/bin/npm-cli.js", "v1.1/bin/npm", "v1.2/lib/node_modules/npm/package.json"]))
-  // Only the npm nobody changed is gone, and the one that stays is not found by name.
-  #expect(!kept.contains { $0.hasPrefix("v1/lib/") })
-  #expect(await own.machine.run("npm", "2") == nil)
+/// Someone may keep Woven's whole folder elsewhere, behind a link. An install
+/// still goes there, and leaves everything beside the release as it was.
+@Test
+func anInstallInAFolderKeptElsewhereLeavesTheRest() async throws {
+  let machine = NodeMachine(), kept = machine.folder.appendingPathComponent("disk")
+  defer { try? FileManager.default.removeItem(at: machine.folder) }
+  try machine.unpack(at: kept.appendingPathComponent("node/v1"))
+  try machine.write("mine", to: kept.appendingPathComponent("data/notes.txt"))
+  try machine.link(machine.root, to: kept.path)
+  let before = try machine.contents(kept)
+  try await machine.install("2")
+  #expect(try machine.contents(kept).filter { $0.key.split(separator: "/").first != "release" } == before)
+  #expect(await machine.run("node") == "node-v2-linux-x64")
 }
