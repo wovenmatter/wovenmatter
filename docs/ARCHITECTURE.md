@@ -44,10 +44,10 @@ These hold everywhere. A change that breaks one is wrong even if it works.
    protocols, routes, tables, files, capabilities or features. Only the app
    has a version.
 10. No code for old data, old releases or old behaviour, and nothing to stay
-    compatible with. The four exceptions are the conversions of folders from
+    compatible with. The three exceptions are the conversions of folders from
     before projects into projects, of pages and sheets into notes, and of what
-    earlier releases saved under the channels' earlier name, and the removal
-    of the packages earlier releases downloaded, all described below.
+    earlier releases saved under the channels' earlier name, all described
+    below.
 11. One definition of each thing: one wire protocol, one tool catalog, one
     schema, one scheduler, one adapter interface.
 12. Woven Matter's own software comes only with Woven Matter: the Pi Durable SDK,
@@ -131,9 +131,13 @@ the channel runtime, the ACP adapters and the harness files in one archive. The 
 Chromium. Linux downloads Node from nodejs.org and Chrome Headless Shell
 for its architecture from Playwright's CDN. It verifies both SHA-256 hashes
 against the Mac's records and downloads each again only when its version
-changes. It keeps only Node itself from that archive, never its npm. An update
-removes the npm earlier releases kept there, and leaves any command someone
-installed with it. Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
+changes. It keeps only Node itself from that archive, never its npm. An install
+leaves Node without npm: it removes an npm in Woven's own Node folders, and
+other versions of Node, only while they are exactly as their archive had them,
+and never through a link. Anything else there stays. A command someone
+installed beside an older Node stays on the service's search path, through the
+links each release makes in its `commands` folder, and runs on the Node in use.
+Linux needs `tar`, `gzip`, `sha256sum` and `curl` or `wget`.
 The installer turns on
 lingering for the account, so the server keeps running after the person logs
 out. A development instance appends its instance name to
@@ -409,10 +413,8 @@ behind one adapter interface in the server and are treated alike:
 - Codex and Claude Code run behind ACP adapters, which ship with the server
   (`adapters/`) and drive the person's own CLI. Node runs an adapter by its
   full path. A harness is ready as soon as its CLI is there.
-- Earlier releases downloaded adapters and Pi Durable SDK updates into the
-  data folder. Nothing reads them now, newer or not. As it starts, the server
-  removes them (`EarlierPackages.swift`), or leaves them for its next start
-  while a process an earlier server started may still load a file of theirs.
+- Nothing reads an adapter or a Pi Durable SDK from the data folder, where
+  earlier releases downloaded them, newer or not. They stay there, unused.
 - Codex on a Mac loads its own desktop plugins from its usual Codex home.
   In Mac chats, `harnesses/codex-app-server.sh` runs the installed CLI.
   Its output filter presents Computer Use app approvals as separate requests

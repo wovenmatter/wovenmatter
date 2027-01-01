@@ -95,7 +95,8 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
   install. This patch leaves known archive handling advisories open. They reach
   only the building Mac, where npm unpacks the archives the lockfiles name,
   each checked against its recorded integrity first. `scripts/release-check.py`
-  reports them as build tooling.
+  reports them as build tooling. It audits only the repairs' lockfile: npm's
+  other bundled packages have none, so look those up in OSV on each refresh.
   On each refresh check npm and pacote for support for the current tar API,
   check for security backports and remove each repair once npm ships a secure
   version. Validate the prepared npm with a clean locked production install
@@ -157,14 +158,14 @@ Maintenance checks both for newer releases; recorded does not mean frozen.
 `scripts/prepare-default-agent.sh`, `prepare-channels.sh` and
 `prepare-adapters.sh` put the three locked graphs into the app, and a Linux
 install sends the same files. `scripts/verify-js-payload.py <Resources>` holds a
-built app to the lockfiles: every package must be one a lockfile records, at its
-version, with none missing, and no package manager or vendor CLI build. So
-the audit of the lockfiles is the audit of what ships. Release validation
+built app to this checkout's lockfiles: the app carries the same lockfiles, and
+exactly their production packages by place, name and version, without development
+or optional ones, a package manager or a vendor CLI build. So the audit of the lockfiles is the audit of what ships. Release validation
 (`scripts/validate-native-app.sh`) runs it; `--list` prints the inventory.
 
 An installed machine never installs or updates a package. What earlier releases
-downloaded there (ACP connectors and Pi Durable SDK updates) is ignored and
-removed, even where it is newer than the bundle: the next release brings the
+downloaded there (ACP connectors and Pi Durable SDK updates) stays and is
+ignored, even where it is newer than the bundle: the next release brings the
 newer version.
 
 Agent CLIs are the person's own native installs: Woven Matter installs a
@@ -229,7 +230,7 @@ runner labels during maintenance.
 
 Run `scripts/release-check.py --security-only` on the Mac at the selected
 release commit. It reads the npm audits of the lockfiles that ship and, listed
-apart as build tooling, of the npm that builds the app, Swift advisories
+apart as build tooling, of the repairs to the npm that builds the app, Swift advisories
 from OSV and the Node security flags for the pinned major. A newer Node
 release alone is informational. Ordinary version lookups, including the CEF
 build index, run only during maintenance. Release preparation never refreshes

@@ -116,7 +116,7 @@ struct LinuxInstall: Sendable {
       ExecStart=%h/.local/share/\(unit)/release/woven-server \(arguments.joined(separator: " "))
       Environment=WOVEN_RESOURCES=\(resourcesFolder)
       Environment=WOVEN_NODE=%h/.local/share/\(unit)/\(nodeFolder)/bin/node
-      Environment=PATH=\(path.isEmpty ? "/usr/local/bin:/usr/bin:/bin" : path):%h/.local/share/\(unit)/\(nodeFolder)/bin
+      Environment=PATH=\(Self.servicePath(login: path, unit: unit, nodeVersion: nodeVersion))
       StandardOutput=append:%h/.local/share/\(unit)/data/server.log
       StandardError=append:%h/.local/share/\(unit)/data/server.log
       Restart=on-failure
@@ -140,6 +140,8 @@ struct LinuxInstall: Sendable {
       mv "$root/release.next/resources/woven-server" "$root/release.next/woven-server"
       chmod 0755 "$root/release.next/woven-server"
       \(Self.nodeStep(version: nodeVersion, name: nodeName, sha256: nodeSHA256, browser: browser.version))
+      \(Self.nodeFolders)
+      \(Self.olderCommands)
       \(Self.chromiumStep(version: browser.version, platform: browserPlatform, sha256: browserSHA256))
       echo "\(Self.marker)starting"
       systemctl --user stop \(unit).service 2>/dev/null || true
@@ -187,32 +189,83 @@ struct LinuxInstall: Sendable {
         || { echo "The Node download from nodejs.org does not match its SHA-256." >&2; exit 1; }
       tar -xzf "$root/node.next/node.tar.gz" --strip-components=1 -C "$root/node.next" \\
         "\(name)/bin/node" "\(name)/LICENSE"
-      rm "$root/node.next/node.tar.gz"
-      rm -rf "${node:?}"
-      mv "$root/node.next" "$node"
+      # Node itself last: until it is there, this step runs again.
+      mkdir -p "$node/bin"
+      mv -f "$root/node.next/LICENSE" "$node/LICENSE"
+      mv -f "$root/node.next/bin/node" "$node/bin/node"
+      rm -rf "${root:?}/node.next"
     fi
     # Node must run here (a bare system can lack a library it needs) before the running server is replaced.
     "$node/bin/node" --version >/dev/null
     """
   }
 
-  /// Once the server has stopped, removes the other versions of Node and the npm
-  /// earlier releases unpacked with each, `$node`'s included. A person or an agent
-  /// may have installed commands of their own with that npm: those stay, with
-  /// the Node folder they are in.
-  static let nodeCleanup = """
-    for unpacked in "$root/node"/*; do
-      [ -d "$unpacked" ] || continue
-      for tool in npm npx corepack; do
-        case "$(readlink "$unpacked/bin/$tool" 2>/dev/null || true)" in
-          ../lib/node_modules/npm/*|../lib/node_modules/corepack/*) rm -f "${unpacked:?}/bin/$tool" ;;
-        esac
+  /// The service's search path: the account's own, the Node in use with any
+  /// command someone installed there, then the links `olderCommands` makes.
+  static func servicePath(login: String, unit: String, nodeVersion: String) -> String {
+    let root = "%h/.local/share/\(unit)"
+    return [login.isEmpty ? "/usr/local/bin:/usr/bin:/bin" : login, "\(root)/node/v\(nodeVersion)/bin", "\(root)/release/commands"]
+      .joined(separator: ":")
+  }
+
+  /// What tells a folder this install unpacked Node into from anything else
+  /// there: a real folder, never a link to one, named for a version, with Node in it.
+  static let nodeFolders = #"""
+    real() { for each in "$@"; do [ -d "$each" ] && [ ! -L "$each" ] || return 1; done; }
+    node_folder() {
+      case "${1##*/v}" in ""|*[!0-9.]*) return 1 ;; esac
+      real "$root" "$root/node" "$1" "$1/bin" && [ -f "$1/bin/node" ] && [ ! -L "$1/bin/node" ]
+    }
+    """#
+
+  /// A person or an agent may have installed commands with the npm earlier
+  /// releases unpacked. The new release links those in the folders of other
+  /// Node versions, the newest version's where two have one, so sessions still find
+  /// them. They run on the Node in use; an older Node or npm is never linked.
+  static let olderCommands = #"""
+    mkdir -p "$root/release.next/commands"
+    for name in $(ls "$root/node" | sort -V); do
+      older="$root/node/$name"
+      [ "$older" != "$node" ] && node_folder "$older" || continue
+      for command in "$older/bin"/*; do
+        case "${command##*/}" in node|npm|npx|corepack) continue ;; esac
+        case "$(readlink "$command" || true)" in */node_modules/npm/*|*/node_modules/corepack/*) continue ;; esac
+        [ -f "$command" ] && [ -x "$command" ] && [ ! "$command" -ef "$older/bin/node" ] || continue
+        ln -sf "$command" "$root/release.next/commands/"
       done
-      rm -rf "${unpacked:?}/lib/node_modules/npm" "${unpacked:?}/lib/node_modules/corepack"
-      rmdir "${unpacked:?}/lib/node_modules" "${unpacked:?}/lib" 2>/dev/null || true
-      [ "$unpacked" = "$node" ] || [ -d "$unpacked/lib/node_modules" ] || rm -rf "${unpacked:?}"
     done
-    """
+    """#
+
+  /// Once the server has stopped, removes the npm earlier releases unpacked with
+  /// Node, and other versions of Node that hold nothing else. It removes only
+  /// what is as the archive had it: nothing in the archive's npm is newer than its
+  /// LICENSE, so an npm someone updated or put a file in stays, like anything
+  /// reached through a link. A failure here never keeps the server from starting.
+  static let nodeCleanup = #"""
+    clean_node() {
+      for unpacked in "$root/node"/v*; do
+        node_folder "$unpacked" && [ -f "$unpacked/LICENSE" ] && [ ! -L "$unpacked/LICENSE" ] || continue
+        packages="$unpacked/lib/node_modules"
+        for package in npm corepack; do
+          real "$unpacked/lib" "$packages" "$packages/$package" || continue
+          grep -q "^  \"name\": \"$package\"," "$packages/$package/package.json" || continue
+          later="$(find "$packages/$package" -newer "$unpacked/LICENSE" 2>&1)" && [ -z "$later" ] || continue
+          for tool in npm npx corepack; do
+            case "$(readlink "$unpacked/bin/$tool")" in
+              "../lib/node_modules/$package/"*) rm -f "$unpacked/bin/$tool" ;;
+            esac
+          done
+          rm -rf "${packages:?}/$package"
+        done
+        if real "$unpacked/lib" "$packages"; then rmdir "$packages" && rmdir "$unpacked/lib"; fi
+        [ "$unpacked" != "$node" ] || continue
+        [ "$(find "$unpacked" | LC_ALL=C sort)" = "$(printf '%s\n' "$unpacked" "$unpacked/LICENSE" "$unpacked/bin" "$unpacked/bin/node")" ] || continue
+        rm -f "$unpacked/bin/node" "$unpacked/LICENSE"
+        rmdir "$unpacked/bin" "$unpacked"
+      done
+    }
+    clean_node >/dev/null 2>&1 || true
+    """#
 
   /// Downloads `$url` to `file` with curl or wget, retrying, and stops the
   /// install with its own message when that fails or the transfer stalls, well
@@ -284,7 +337,7 @@ struct LinuxInstall: Sendable {
 
   /// One gzip tar for SSH's standard input, unpacked there into the release's
   /// resources: `woven-server` for `arch` and, from `resources`, Pi Durable
-  /// without this Mac's Node and Chromium, the channels runtime, the ACP adapters and the
+  /// without this Mac's Node and Chromium or the npm a stale build can hold, the channels runtime, the ACP adapters and the
   /// harness files. No build of Claude Code or Codex and no tests, so a source checkout sends the same.
   func payload(arch: String, in staging: URL) async throws -> URL {
     let server = bundle.appendingPathComponent("linux-\(arch)", isDirectory: true)
@@ -293,7 +346,7 @@ struct LinuxInstall: Sendable {
     }
     let upload = staging.appendingPathComponent("release.tar.gz")
     // `^` anchors at the top, so the packages' own lib, bin and test folders stay.
-    let excluded = ["^default-agent/bin", "^default-agent/test", "^channels/test", "^adapters/test",
+    let excluded = ["^default-agent/bin", "^default-agent/lib", "^default-agent/test", "^channels/test", "^adapters/test",
                     "@anthropic-ai/claude-agent-sdk-*-*", "@openai/codex-*-*", ".DS_Store"]
     let packed = await ChildProcess.run("/usr/bin/tar", ["-czf", upload.path, "--no-mac-metadata", "--no-xattrs"]
                                           + excluded.flatMap { ["--exclude", $0] }

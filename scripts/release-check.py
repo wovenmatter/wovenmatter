@@ -10,7 +10,8 @@ with, Lucide, and the exact-pinned GitHub Actions). Packages are
 taken as upstream ships them, so what they pin themselves is not listed.
 Also lists known vulnerabilities in what ships (npm audit of production
 dependencies, which scripts/verify-js-payload.py holds a built app to, OSV for resolved Swift packages, newer Node security releases), in
-the npm that builds the app, listed apart because it never ships, and copies
+the repairs to the npm that builds the app (not in the rest of what that npm
+bundles), listed apart because it never ships, and copies
 of one selection that disagree. iPhone-only packages (`ios/`) are out
 of scope. Changes nothing; prints a Markdown report.
 --security-only skips ordinary upstream version checks. Exit 1 for findings,
@@ -97,7 +98,7 @@ def npm_section(outdated, vulnerable):
 def npm_security(outdated, vulnerable):
     failures = []
     for folder in LOCKFILES:
-        graph = 'production graph' if folder in SHIPPED else 'build tooling, never ships'
+        graph = 'production graph' if folder in SHIPPED else 'build tooling, repairs to npm only, never ships'
         try:
             findings = npm(folder, 'audit', '--omit=dev')
         except (OSError, subprocess.SubprocessError, ValueError) as error:

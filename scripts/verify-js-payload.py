@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Checks the JavaScript a built app, or a Linux install, actually carries.
 
-Every package installed under default-agent/, channels/ and adapters/ must be one the
-lockfile beside it records, at that version, and every production package it records must
-be there, except what the build removes on purpose. Nothing may carry a package manager
+The lockfile under default-agent/, channels/ and adapters/ must be the one committed in this
+checkout. The packages installed beside it must be exactly its production packages, by
+place, name and version: none missing but what the build removes on purpose, and none that
+only development or an optional install brings, which the audit does not read. Nothing may carry a package manager
 or a vendor's CLI build: an installed machine installs no packages, and the harness CLIs
 are the person's own. What is installed is thus what release-check.py audits.
 
@@ -16,6 +17,7 @@ from pathlib import Path
 import re
 
 SCRIPTS = Path(__file__).resolve().parent
+SOURCE = SCRIPTS.parent
 PROJECTS = ('default-agent', 'channels', 'adapters')
 PACKAGE_MANAGERS = {'npm', 'pnpm', 'yarn', 'corepack', 'npx', 'pacote', 'node-gyp', '@npmcli/arborist'}
 PLATFORM = r'(darwin|linux|win32)-(x64|arm64)(-musl)?'
@@ -61,16 +63,24 @@ def expected(name, lock):
     return keys
 
 
-def check(resources):
+def name_of(key, entry):
+    """The name its manifest must have: an alias's own, which the lockfile records, or its folder's."""
+    return entry.get('name') or key.rsplit('node_modules/', 1)[1]
+
+
+def check(resources, source=SOURCE):
     problems, packages = [], []
     for name in PROJECTS:
         project = resources / name
-        try:
-            lock = json.loads((project / 'package-lock.json').read_text())
-        except OSError:
-            problems.append(f'{name}: no package-lock.json')
-            continue
-        found = installed(project)
+        # What is installed is held to the audited lockfile, never to what the payload says of itself.
+        lock = json.loads((source / name / 'package-lock.json').read_text())
+        for record in ('package.json', 'package-lock.json'):
+            staged = project / record
+            if not staged.is_file():
+                problems.append(f'{name}: no {record}')
+            elif staged.read_bytes() != (source / name / record).read_bytes():
+                problems.append(f'{name}: {record} is not the committed one')
+        found, ships = installed(project), expected(name, lock)
         for key, folder in found.items():
             try:
                 manifest = json.loads((folder / 'package.json').read_text())
@@ -82,9 +92,14 @@ def check(resources):
             entry = lock['packages'].get(key)
             if entry is None:
                 problems.append(f'{name}: {key} is not in its lockfile')
-            elif entry.get('version') != version:
+                continue
+            if key not in ships:
+                problems.append(f'{name}: {key} is in its lockfile but does not ship')
+            if package != name_of(key, entry):
+                problems.append(f'{name}: {key} is {package}; its lockfile has {name_of(key, entry)}')
+            if entry.get('version') != version:
                 problems.append(f'{name}: {key} is {version}; its lockfile has {entry.get("version")}')
-        for key in sorted(expected(name, lock) - set(found)):
+        for key in sorted(ships - set(found)):
             problems.append(f'{name}: {key} is missing')
     for path in sorted(resources.rglob('*')):
         place = path.relative_to(resources).as_posix()

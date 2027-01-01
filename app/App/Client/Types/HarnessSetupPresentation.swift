@@ -10,6 +10,13 @@ final class HarnessSetupPresentation {
     static let runtimes: [AgentRuntimeKind] = [.codex, .claudeCode, .grokBuild, .opencode]
     private var requestedAutomatically = false
 
+    /// Whether setup offers to install a harness. One whose CLI is here without
+    /// its adapter is not offered: the adapter comes with Woven Matter, so
+    /// installing the CLI again would not help.
+    nonisolated static func offersInstall(installed: Bool, needsAdapter: Bool, unavailable: Bool) -> Bool {
+        !installed && !needsAdapter && !unavailable
+    }
+
     func prepareForLaunch() {
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: Self.preferenceKey) == nil else { return }

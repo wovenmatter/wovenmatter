@@ -232,6 +232,9 @@ case "${1:---all}" in
         swiftc -swift-version 6 app/App/Client/Types/UpdateCheck.swift \
           scripts/test-support/UpdateCheckTests.swift -o "$scratch/check-update-status"
         "$scratch/check-update-status"
+        swiftc -swift-version 6 app/App/Client/Types/HarnessSetupPresentation.swift \
+          scripts/test-support/HarnessSetupTests.swift -o "$scratch/check-harness-setup"
+        "$scratch/check-harness-setup"
         swiftc -swift-version 6 -O app/App/Platform/UpdateAssembly.swift \
           scripts/test-support/UpdatePatchTests.swift -o "$scratch/check-update-patches"
         "$scratch/check-update-patches"

@@ -73,6 +73,8 @@ func aHarnessNeedsOnlyItsCLI() async throws {
   #expect(profile.executable == Resources.node)
   #expect(profile.arguments == [adapters.appendingPathComponent("node_modules/@agentclientprotocol/codex-acp/dist/index.js").path])
   #expect(profile.environment["CODEX_PATH"] == cli.path)
+  // What an earlier release downloaded is neither read nor removed.
+  #expect(FileManager.default.isExecutableFile(atPath: earlier.path))
 
   // Without its adapter the copy of Woven Matter is at fault, and nothing is downloaded.
   let broken = acpHarness(.codex, dataFolder: data, cliVariable: "CODEX_PATH", adapters: folder, findCLI: { _ in cli.path }) { _ in false }
@@ -84,38 +86,6 @@ func aHarnessNeedsOnlyItsCLI() async throws {
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent("woven-pi-\(UUID().uuidString)")
   await #expect(throws: ProtocolError.self) { try await PiDurableRuntime(dataFolder: folder, agent: folder).install() }
   #expect(!FileManager.default.fileExists(atPath: folder.path))
-}
-
-/// What earlier releases downloaded goes once nothing runs on it, and only
-/// that: a command someone put in the folder stays.
-@Test func packagesFromEarlierReleasesGoOnceNothingUsesThem() throws {
-  let manager = FileManager.default
-  let data = manager.temporaryDirectory.appendingPathComponent("woven-earlier-\(UUID().uuidString)")
-  defer { try? manager.removeItem(at: data) }
-  let generation = data.appendingPathComponent("harnesses/Installations/adapter-a/node_modules/.bin/codex-acp")
-  let update = data.appendingPathComponent("pi-durable/sdk/20260101-a/package.json")
-  let store = data.appendingPathComponent("pi-durable/pi-durable.sqlite")
-  let own = data.appendingPathComponent("harnesses/bin/own")
-  let adapter = data.appendingPathComponent("harnesses/bin/codex-acp"), current = data.appendingPathComponent("pi-durable/sdk/current")
-  for file in [generation, update, store, own] {
-    try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data("kept".utf8).write(to: file)
-  }
-  try manager.createSymbolicLink(atPath: adapter.path, withDestinationPath: generation.path)
-  try manager.createSymbolicLink(atPath: current.path, withDestinationPath: "20260101-a")
-  func here(_ files: URL...) -> Bool { files.allSatisfy { manager.fileExists(atPath: $0.path) } }
-
-  let config = data.appendingPathComponent("channels-runtime/config.json").path
-  for running in [["node \(adapter.path)"], ["node /App/default-agent/src/main.mjs"], ["node /App/channels/src/cli.ts serve --config \(config)"], nil] {
-    EarlierPackages.remove(from: data) { running }
-    #expect(here(generation, update, adapter, current))
-  }
-  EarlierPackages.remove(from: data) { ["node /another/harnesses/bin/codex-acp", "/usr/bin/codex"] }
-  #expect(!here(generation) && !here(update) && !here(adapter) && !here(current))
-  #expect(here(store, own))
-  try manager.removeItem(at: own)
-  EarlierPackages.remove(from: data) { [] }
-  #expect(!here(data.appendingPathComponent("harnesses")))
 }
 
 @Test(.enabled(if: Resources.node != nil))
